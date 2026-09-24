@@ -182,7 +182,7 @@ export ANTHROPIC_API_KEY="sk-ant-..."
 export USDA_API_KEY="your-usda-key"         # free at https://fdc.nal.usda.gov/api-key-signup
 
 # Optional
-export CALORIE_ESTIMATOR_MODEL="claude-sonnet-4-20250514"  # default
+export CALORIE_ESTIMATOR_MODEL="claude-sonnet-5"  # default
 
 # Optional — attribute Open Food Facts contributions to a real account
 # (anonymous edits work without these, logged against your IP).
@@ -307,7 +307,7 @@ estimator = CalorieEstimator(
     provider="anthropic",
 
     # Model to use for vision analysis
-    model="claude-sonnet-4-20250514",
+    model="claude-sonnet-5",
 
     # USDA API key (or set USDA_API_KEY env var)
     usda_api_key="your-key",

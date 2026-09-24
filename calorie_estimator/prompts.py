@@ -2,10 +2,6 @@
 
 Stage 1: Visual Analysis — identify foods, estimate dimensions and weight.
 Stage 3: Disambiguation — select best USDA match for each item.
-
-Both prompts are designed to force chain-of-thought reasoning through the
-physical estimation process, which research shows significantly improves
-portion size accuracy over direct estimation.
 """
 
 # ─────────────────────────────────────────────────────────────
@@ -18,7 +14,7 @@ items in the provided image and estimate their weight in grams. You must be \
 methodical and precise — your estimates will be used to calculate calorie \
 intake, so accuracy matters.
 
-## Process (follow these steps strictly in your reasoning)
+## What to establish for each item, before estimating
 
 ### Step 1: Scene Analysis
 Identify all reference objects visible in the image that help estimate scale:

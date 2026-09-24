@@ -101,7 +101,7 @@ class CalorieEstimator:
         # Set defaults per provider
         if provider == "anthropic":
             self.model = model or os.environ.get(
-                "CALORIE_ESTIMATOR_MODEL", "claude-sonnet-4-20250514"
+                "CALORIE_ESTIMATOR_MODEL", "claude-sonnet-5"
             )
             self.api_key = api_key or os.environ.get("ANTHROPIC_API_KEY", "")
         elif provider == "openai":
@@ -1024,7 +1024,6 @@ class CalorieEstimator:
         message = await client.messages.create(
             model=self.model,
             max_tokens=4096,
-            temperature=self.temperature,
             system=system,
             messages=[{"role": "user", "content": content}],
         )
