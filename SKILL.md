@@ -81,7 +81,7 @@ USDA_API_KEY=...
 CALORIE_ESTIMATOR_MODEL=...
 ```
 
-Codex may also use `CODEX_ACCESS_TOKEN` or Hermes `auth.json`.
+The default provider is `claude-code` (the `claude` CLI login). `ANTHROPIC_API_KEY` is only needed with `--provider anthropic`.
 
 ## Standard workflow
 
@@ -164,17 +164,15 @@ Preferred fallback/default vision provider for Richard:
 ```bash
 python3.13 ~/.hermes/skills/richard-workflows/aicalories/run.py \
   --image "$IMG" \
-  --provider openai-codex \
   --description "..." \
   --log
 ```
 
-Compact Codex estimate:
+Compact estimate:
 
 ```bash
 python3.13 ~/.hermes/skills/richard-workflows/aicalories/run.py \
   --image "$IMG" \
-  --provider openai-codex \
   --compact
 ```
 
@@ -265,11 +263,7 @@ If the API indicates a maintenance-phase rebound (`phase.rebound_expected` on to
 
 ## Troubleshooting
 
-- If Anthropic returns `401 authentication_error: invalid x-api-key`, switch to `--provider openai-codex`.
-- When using `--provider openai-codex`, explicitly override the model if `CALORIE_ESTIMATOR_MODEL` is set to an Anthropic model in the environment. Safe pattern:
-  `CALORIE_ESTIMATOR_MODEL=gpt-5.4 python3.13 ~/.hermes/skills/richard-workflows/aicalories/run.py ... --provider openai-codex`
-- Codex requires a real `CODEX_ACCESS_TOKEN` or a valid Hermes `auth.json` token.
-- ChatGPT Codex vision works best via the streamed Responses API path used by the CLI; avoid adding unsupported parameters.
+- If `--provider anthropic` returns `401 authentication_error: invalid x-api-key`, drop the flag to use the default `claude-code` provider.
 - If the user runs with `--no-hidden`, MacroTrack logging must use `result.total` rather than `result.total_with_hidden`.
 - If the API returns `unresolved_days`, resolve them via `PUT /api/day-status/:date` with `status` set to `"fasting"` or `"skipped"`.
 - Call `GET /api/food/frequent` once per session before estimating a described meal so repeat foods can reuse prior macros instead of re-estimating from scratch.
