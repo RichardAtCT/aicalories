@@ -64,11 +64,11 @@ class PipelineSystem:
 
     def __init__(self, provider: str | None = None, model: str | None = None,
                  use_hidden: bool = True, bias_correction: bool = True,
-                 method: str | None = None, **kwargs):
+                 method: str | None = None, **_ignored):
+        # _ignored: CLI options meant for other systems (--prompt, --samples).
         from calorie_estimator import CalorieEstimator
 
-        opts = {k: v for k, v in kwargs.items() if v is not None}
-        opts["apply_bias_correction"] = bias_correction
+        opts: dict = {"apply_bias_correction": bias_correction}
         if method:
             opts["method"] = method
         if provider:
@@ -121,7 +121,7 @@ class NativeSystem:
     name = "native"
 
     def __init__(self, provider: str | None = None, model: str | None = None,
-                 prompt: str = "v1", **_ignored):
+                 prompt: str = "v1", samples: int = 1, **_ignored):
         from calorie_estimator import CalorieEstimator
 
         from .native_prompts import PROMPTS
@@ -129,6 +129,7 @@ class NativeSystem:
         if prompt not in PROMPTS:
             raise SystemExit(f"Unknown prompt {prompt!r}. Known: {', '.join(PROMPTS)}")
         self.prompt_name, self.system_prompt = prompt, PROMPTS[prompt]
+        self.samples = max(1, samples or 1)
         opts = {}
         if provider:
             opts["provider"] = provider
@@ -138,10 +139,13 @@ class NativeSystem:
 
     def describe(self) -> dict:
         return {"system": self.name, "provider": self.estimator.provider,
-                "model": getattr(self.estimator, "model", None), "prompt": self.prompt_name}
+                "model": getattr(self.estimator, "model", None), "prompt": self.prompt_name,
+                "samples": self.samples}
 
     async def predict(self, case: Case, root: Path, mode: Mode) -> Prediction:
+        import asyncio
         import base64
+        import statistics
 
         from calorie_estimator.estimator import _detect_media_type, _parse_json
 
@@ -150,18 +154,24 @@ class NativeSystem:
                 else "No description was given; use the photo alone.")
         b64 = base64.b64encode(image).decode() if image else None
         media = _detect_media_type(image) if image else None
-        text = await self.estimator._call_llm(
-            system=self.system_prompt, user_text=user, image_b64=b64, media_type=media)
-        items = _parse_json(text).get("items") or []
 
-        def tot(key: str) -> float:
-            return float(sum(float(i.get(key) or 0) for i in items))
+        async def one() -> tuple[dict, list]:
+            text = await self.estimator._call_llm(
+                system=self.system_prompt, user_text=user, image_b64=b64, media_type=media)
+            items = _parse_json(text).get("items") or []
+            tot = {k: float(sum(float(i.get(k) or 0) for i in items))
+                   for k in ("calories", "protein_g", "carbs_g", "fat_g")}
+            return tot, items
 
-        return Prediction(
-            calories=tot("calories"), protein_g=tot("protein_g"),
-            carbs_g=tot("carbs_g"), fat_g=tot("fat_g"),
-            raw={"items": items},
-        )
+        # Several independent answers, median per nutrient: cuts the
+        # sample-to-sample noise in portion judgements.
+        runs = await asyncio.gather(*(one() for _ in range(self.samples)))
+        totals = [t for t, _ in runs]
+        med = {k: statistics.median(t[k] for t in totals) for k in totals[0]}
+        raw = {"items": runs[0][1]}
+        if self.samples > 1:
+            raw["sample_calories"] = [t["calories"] for t in totals]
+        return Prediction(**med, raw=raw)
 
 
 class MeanBaselineSystem:

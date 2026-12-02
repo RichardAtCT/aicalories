@@ -250,3 +250,33 @@ def test_shipped_native_prompt_matches_eval_winner():
     from evals.native_prompts import PROMPTS
 
     assert NATIVE_SYSTEM == PROMPTS["v2"]
+
+
+def test_native_samples_take_median(tmp_path, monkeypatch):
+    import calorie_estimator
+
+    answers = iter([300, 500, 900])
+
+    class FakeEstimator:
+        def __init__(self, **kw):
+            self.provider, self.model = "fake", None
+
+        async def _call_llm(self, system, user_text, image_b64=None, media_type=None):
+            kcal = next(answers)
+            return json.dumps({"items": [{"name": "x", "calories": kcal, "protein_g": kcal / 100,
+                                          "carbs_g": 1, "fat_g": 1}]})
+
+    monkeypatch.setattr(calorie_estimator, "CalorieEstimator", FakeEstimator)
+    (tmp_path / "m.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 20)
+    s = systems.build_system("native", samples=3)
+    p = asyncio.run(s.predict(_case(1, image="m.png"), tmp_path, "image"))
+    assert p.calories == 500 and p.protein_g == 5
+    assert sorted(p.raw["sample_calories"]) == [300, 500, 900]
+    assert s.describe()["samples"] == 3
+
+
+def test_build_system_with_cli_defaults():
+    # run.py passes every system's options; pipeline must ignore native-only ones.
+    s = systems.build_system("pipeline", provider="anthropic", model=None, use_hidden=True,
+                             bias_correction=True, prompt="v1", method=None, samples=1)
+    assert s.describe()["system"] == "pipeline"
