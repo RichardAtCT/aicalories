@@ -434,7 +434,7 @@ def test_fewshot_system(tmp_path, monkeypatch):
     content = sent[0]["messages"][0]["content"]
     texts = [b["text"] for b in content if b["type"] == "text"]
     assert sum(b["type"] == "image" for b in content) == 4  # 3 examples + the meal
-    assert any("weighed 100 g" in t for t in texts) and any("weighed 600 g" in t for t in texts)
+    assert any("weighed 100 g" in t for t in texts) and any("weighed 500 g" in t for t in texts)
     assert any("cache_control" in b for b in content)
     assert s.estimator.usage["cache_read_tokens"] == 5000
 
