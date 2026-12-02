@@ -97,7 +97,10 @@ failures before trusting a comparison.
 
 ## Results so far (Dec 2026)
 
-Calories, photo only (`--mode image`), via `claude-code`:
+Calories, photo only (`--mode image`). Runs on `--provider anthropic` record
+their token cost in `summary.json`; prefer that over `claude-code`, which bills
+your Claude plan.
+
 
 | System | Test (50 dishes) MAE | Dev (100 dishes) MAE / medAPE / bias |
 | --- | --- | --- |
@@ -113,6 +116,11 @@ Calories, photo only (`--mode image`), via `claude-code`:
 - Prompt wording stopped mattering after v2: v1, v2 and v4 tie on test.
   v3 (count servings) was worst. Opus 5.5 is no better than Sonnet 5.5 and
   ~1.5x slower; Haiku 5.5 is behind on every prompt.
+- On a larger 300-dish set (`nutrition5k-cal`, API key, $2.37) native v2
+  Sonnet 5.5 scored 94 kcal MAE with +5% bias, so the default is barely biased.
+- Neither a fitted calibration (`evals.calibrate`) nor the median of 3 samples
+  (`--samples 3`) helped on data they weren't tuned on. The 3 samples rarely
+  disagree (median spread 1.13x), so the error is systematic, not noise.
 - Remaining big misses are salads with hidden calories (dressing, avocado,
   meat under leaves). The likely next gains are the eater's text
   (`--mode image+text` on your own meals) or averaging 2-3 samples, not

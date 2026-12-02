@@ -76,3 +76,30 @@ def test_method_from_env(monkeypatch):
     assert CalorieEstimator(provider="anthropic", api_key="x").method == "native"
     with pytest.raises(ValueError):
         CalorieEstimator(provider="anthropic", api_key="x", method="magic")
+
+
+def test_anthropic_call_skips_thinking_blocks(monkeypatch):
+    import asyncio
+    import sys
+    import types
+
+    from calorie_estimator import CalorieEstimator
+
+    class Block:
+        def __init__(self, type, text=None):
+            self.type = type
+            if text is not None:
+                self.text = text
+
+    class Msgs:
+        async def create(self, **kw):
+            return types.SimpleNamespace(
+                content=[Block("thinking"), Block("text", '{"items": []}')],
+                usage=types.SimpleNamespace(input_tokens=10, output_tokens=2))
+
+    fake = types.ModuleType("anthropic")
+    fake.AsyncAnthropic = lambda **kw: types.SimpleNamespace(messages=Msgs())
+    monkeypatch.setitem(sys.modules, "anthropic", fake)
+    est = CalorieEstimator(provider="anthropic", api_key="x")
+    out = asyncio.run(est._call_anthropic("s", "u", None, None))
+    assert out == '{"items": []}' and est.usage["input_tokens"] == 10

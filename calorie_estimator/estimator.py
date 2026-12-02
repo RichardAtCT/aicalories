@@ -1144,7 +1144,8 @@ class CalorieEstimator:
             self.usage["input_tokens"] += getattr(u, "input_tokens", 0) or 0
             self.usage["output_tokens"] += getattr(u, "output_tokens", 0) or 0
 
-        return message.content[0].text
+        # Newer models can lead with a thinking block; keep only the text.
+        return "".join(b.text for b in message.content if getattr(b, "type", None) == "text")
 
     async def _call_claude_code(
         self,
