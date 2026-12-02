@@ -26,8 +26,12 @@ folder backed up somewhere else.
 
 ## Setup
 
+Needs Python 3.11+ (macOS's system `python3` may be 3.10, and its old pip
+then fails with a misleading "editable mode requires setup.py" error):
+
 ```bash
-pip install -e .                       # from the repo root
+python3.11 -m venv .venv && .venv/bin/pip install -U pip
+.venv/bin/pip install -e .             # from the repo root
 python -m evals.import_nutrition5k     # ~60 MB of photos, a few seconds
 ```
 
@@ -71,9 +75,14 @@ Scored on `total_with_hidden` (what MacroAgent logs) unless `--no-hidden`.
 | bias | Mean signed % error. Negative = under-estimates on average |
 | ≤20% | Share of cases within 20% of the truth |
 
-Mean baseline on the 150-dish sample, for reference: calories MAE 151 kcal,
-median error 39%, 31% of cases within 20%. A useful estimator should beat that
-by a wide margin.
+Mean baseline on the 150-dish sample, for reference: calories MAE 152 kcal,
+median error 40%, 26% of cases within 20%. Its averages come from Nutrition5k
+dishes outside the sample, so it never sees the test labels. A useful
+estimator should beat it by a wide margin.
+
+`report` comparisons only score cases every run completed. When failure
+rates are high that set gets small and skews towards easy dishes, so fix
+failures before trusting a comparison.
 
 ## Adding your own meals
 

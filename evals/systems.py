@@ -108,13 +108,14 @@ class MeanBaselineSystem:
 
     A floor: any real estimator has to beat this to be adding information.
     Also handy for checking the harness end to end with no API calls.
-    Defaults are the means of the committed 150-dish Nutrition5k sample.
+    Defaults are the means of the 3,419 plausible Nutrition5k dishes that are
+    NOT in the committed sample, so the baseline never sees the test labels.
     """
 
     name = "mean-baseline"
 
-    def __init__(self, calories: float = 315.0, protein_g: float = 22.0,
-                 carbs_g: float = 21.0, fat_g: float = 16.0, **_ignored):
+    def __init__(self, calories: float = 268.0, protein_g: float = 18.6,
+                 carbs_g: float = 20.4, fat_g: float = 13.0, **_ignored):
         self.values = dict(calories=calories, protein_g=protein_g, carbs_g=carbs_g, fat_g=fat_g)
 
     def describe(self) -> dict:

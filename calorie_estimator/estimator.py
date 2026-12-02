@@ -562,20 +562,34 @@ class CalorieEstimator:
         for m in matches_raw:
             item_id = m.get("item_id")
             ic = item_lookup.get(item_id, {})
-            # Find the selected candidate's description
-            selected_desc = ""
-            for c in ic.get("candidates", []):
-                if c["fdc_id"] == m.get("selected_fdc_id"):
-                    selected_desc = c["description"]
-                    break
+            candidates = ic.get("candidates", [])
+            fdc_id = _coerce_fdc_id(m.get("selected_fdc_id"))
+            reason = m.get("reason", "")
+            if fdc_id is None or not any(c["fdc_id"] == fdc_id for c in candidates):
+                # The model picked nothing (often "none of these fit") or an id
+                # that isn't a candidate. Dropping the item would silently
+                # under-count the meal, and a validation error used to void the
+                # whole estimate, so fall back to Stage 2's top-ranked candidate.
+                if not candidates:
+                    logger.warning(f"Stage 3: no candidates for item {item_id}; skipping")
+                    continue
+                logger.warning(
+                    f"Stage 3: unusable selected_fdc_id {m.get('selected_fdc_id')!r} "
+                    f"for item {item_id}; using top-ranked candidate"
+                )
+                fdc_id = candidates[0]["fdc_id"]
+                reason = f"No confident match; using top-ranked candidate. {reason}".strip()
+            selected_desc = next(
+                (c["description"] for c in candidates if c["fdc_id"] == fdc_id), ""
+            )
 
             matches.append(
                 FoodMatch(
                     item_id=item_id,
                     item_name=ic.get("item_name", ""),
-                    selected_fdc_id=m.get("selected_fdc_id", 0),
+                    selected_fdc_id=fdc_id,
                     selected_description=selected_desc,
-                    reason=m.get("reason", ""),
+                    reason=reason,
                     adjusted_weight_g=m.get(
                         "adjusted_weight_g", ic.get("estimated_weight_g", 0)
                     ),
@@ -1071,11 +1085,20 @@ class CalorieEstimator:
                 "message": {"role": "user", "content": content},
             }
 
-        options = ClaudeAgentOptions(
+        opts = dict(
             system_prompt=system,
             model=self.model,
             max_turns=1,
+            # A full-size photo base64-encodes to ~1 MB, which overflows the
+            # SDK's default 1 MB stdout buffer (CLIJSONDecodeError).
+            max_buffer_size=16 * 1024 * 1024,
         )
+        try:
+            # Built-in tools off: with max_turns=1 a tool call ends the turn
+            # with "Reached maximum number of turns (1)" and no answer.
+            options = ClaudeAgentOptions(**opts, tools=[])
+        except TypeError:  # claude-agent-sdk too old for `tools`
+            options = ClaudeAgentOptions(**opts)
 
         reply_parts: list[str] = []
         async for message in query(prompt=_prompt_stream(), options=options):
@@ -1318,6 +1341,19 @@ def _meal_from_off_product(product: OpenFoodFactsProduct) -> MealEstimate:
         overall_confidence=item.confidence,
         warnings=warnings,
     )
+
+
+def _coerce_fdc_id(value) -> int | None:
+    """Return an FDC id as int, or None when the model gave none usable."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip())
+    return None
 
 
 def _parse_json(text: str) -> dict:

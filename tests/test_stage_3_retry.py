@@ -123,3 +123,47 @@ def test_persistent_failure_raises_transient_error():
             )
         )
     assert est._call_count["n"] == 2
+
+
+@pytest.mark.parametrize("selected", ["null", "999", '"not-an-id"'])
+def test_unusable_selection_falls_back_to_top_candidate(selected):
+    """A null or unknown fdc_id used to raise a ValidationError and lose the
+    whole dish (seen in the Nutrition5k eval). Now the top-ranked candidate
+    is used and the item still counts."""
+    response = (
+        '{"matches": [{"item_id": 1, "selected_fdc_id": %s, '
+        '"adjusted_weight_g": 150, "reason": "none fit well"}]}' % selected
+    )
+    est = _make_estimator([response])
+    matches = asyncio.run(
+        est._stage_3_disambiguate(None, None, _items_with_candidates(), "150ml milk")
+    )
+    assert len(matches) == 1
+    assert matches[0].selected_fdc_id == 123
+    assert matches[0].selected_description.startswith("Milk")
+    assert matches[0].reason.startswith("No confident match")
+
+
+def test_string_fdc_id_is_accepted():
+    response = '{"matches": [{"item_id": 1, "selected_fdc_id": "123", "adjusted_weight_g": 150}]}'
+    est = _make_estimator([response])
+    matches = asyncio.run(
+        est._stage_3_disambiguate(None, None, _items_with_candidates(), "150ml milk")
+    )
+    assert matches[0].selected_fdc_id == 123
+    assert "No confident match" not in matches[0].reason
+
+
+def test_item_without_candidates_is_skipped_not_fatal():
+    items = _items_with_candidates()
+    items[0]["candidates"] = []
+    response = '{"matches": [{"item_id": 1, "selected_fdc_id": null, "adjusted_weight_g": 150}]}'
+    est = _make_estimator([response])
+    assert asyncio.run(est._stage_3_disambiguate(None, None, items, "150ml milk")) == []
+
+
+def test_dimensions_accept_ranges_and_words():
+    from calorie_estimator.models import Dimensions
+
+    d = Dimensions(length_cm="1.5-3", width_cm="variable shavings", height_cm="~4 cm")
+    assert (d.length_cm, d.width_cm, d.height_cm) == (2.25, 0, 4.0)
