@@ -61,6 +61,19 @@ def _usage_cost(system: System, prior: dict | None) -> dict | None:
     return tot
 
 
+def simulated_description(case: Case, min_grams: float = 5.0) -> str | None:
+    """What an eater might type: the dish's ingredient names, no amounts.
+
+    Only for datasets with no real user text (Nutrition5k), to estimate how
+    much a description helps. Alphabetical, so order leaks no quantities.
+    Ingredients under ``min_grams`` (salt, garnish) are left out.
+    """
+    ingr = (case.meta or {}).get("ingredients") or []
+    names = sorted({i["name"].strip().lower() for i in ingr
+                    if i.get("name") and (i.get("grams") or 0) >= min_grams})
+    return ", ".join(names) or None
+
+
 def _is_quota_error(text: str) -> bool:
     t = text.lower()
     return any(m in t for m in _QUOTA_MARKERS)
@@ -112,8 +125,12 @@ async def _run_case(system: System, case: Case, root: Path, mode: str,
 
 async def run(system: System, dataset: str, mode: str, out: Path, limit: int | None = None,
               concurrency: int = 4, timeout: float = 180.0, include_unverified: bool = False,
-              tags: list[str] | None = None, retry_errors: bool = False, quiet: bool = False) -> dict:
+              tags: list[str] | None = None, retry_errors: bool = False, quiet: bool = False,
+              sim_desc: bool = False) -> dict:
     root, cases = load_cases(dataset, include_unverified=include_unverified)
+    if sim_desc:
+        cases = [c if c.description else c.model_copy(update={"description": simulated_description(c)})
+                 for c in cases]
     if tags:
         cases = [c for c in cases if set(tags) & set(c.tags)]
     if limit:
@@ -132,7 +149,7 @@ async def run(system: System, dataset: str, mode: str, out: Path, limit: int | N
 
     meta = {
         "dataset": str(dataset), "mode": mode, "limit": limit,
-        "include_unverified": include_unverified, "tags": tags,
+        "include_unverified": include_unverified, "tags": tags, "sim_desc": sim_desc,
         "system": system.describe(), "git_commit": _git_commit(),
         "started_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
@@ -216,6 +233,8 @@ def main(argv: list[str] | None = None) -> None:
                     help="pipeline: turn off the per-category portion multipliers")
     ap.add_argument("--mode", choices=["image", "text", "image+text"], default="image")
     ap.add_argument("--limit", type=int)
+    ap.add_argument("--sim-desc", action="store_true",
+                    help="Nutrition5k: use ingredient names (no amounts) as the eater's text")
     ap.add_argument("--tag", action="append", dest="tags", help="only cases with this tag (repeatable)")
     ap.add_argument("--include-unverified", action="store_true",
                     help="also run own-meal cases not yet marked verified")
@@ -240,7 +259,7 @@ def main(argv: list[str] | None = None) -> None:
     summary = asyncio.run(run(
         system, args.dataset, args.mode, out, limit=args.limit, concurrency=args.concurrency,
         timeout=args.timeout, include_unverified=args.include_unverified, tags=args.tags,
-        retry_errors=args.retry_errors,
+        retry_errors=args.retry_errors, sim_desc=args.sim_desc,
     ))
     print(format_summary(summary, title=f"{out.name}  {json.dumps(system.describe())}"))
     print(f"\nResults in {out}")

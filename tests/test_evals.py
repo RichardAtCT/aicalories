@@ -316,3 +316,13 @@ def test_calibrate_fit_and_apply():
     assert r["prediction"]["calories"] == pytest.approx(890)
     assert r["prediction"]["fat_g"] == pytest.approx(10 * 890 / 1050)
     assert calibrate.factor(50, a, b, 0.7, 1.1) == 1.1  # small snack not pushed past the cap
+
+
+def test_simulated_description():
+    from evals.run import simulated_description
+
+    c = _case(1).model_copy(update={"meta": {"ingredients": [
+        {"name": "Salt", "grams": 1.0}, {"name": "rice", "grams": 120}, {"name": "Chicken", "grams": 90},
+        {"name": "olive oil", "grams": 8}]}})
+    assert simulated_description(c) == "chicken, olive oil, rice"
+    assert simulated_description(_case(2)) is None
