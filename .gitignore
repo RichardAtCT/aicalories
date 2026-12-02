@@ -1,3 +1,10 @@
 __pycache__/
 *.pyc
 *.egg-info/
+
+# Eval data: dataset images and generated cases stay local (Nutrition5k
+# licence + size; own meal photos are personal). Manifests and templates are
+# committed so a sample can be rebuilt.
+evals/datasets/*/images/
+evals/datasets/*/cases.jsonl
+evals/results/

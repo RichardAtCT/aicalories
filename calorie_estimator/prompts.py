@@ -425,3 +425,81 @@ def build_label_ocr_user_message(barcode: str) -> str:
         f"The product barcode is {barcode}. "
         "Return strict JSON as specified in the system prompt."
     )
+
+
+# ── Native (single-call) estimator ──────────────────────────
+# One vision call that sizes portions and estimates nutrition directly, with
+# no USDA lookup, bias multipliers or hidden-calorie heuristics. Chosen by
+# the Nutrition5k eval (evals/), where it beat the 4-stage pipeline; the
+# text is the winning variant from evals/native_prompts.py.
+
+# Prompt "v2" from evals/native_prompts.py: lowest calorie error and bias on
+# the Nutrition5k dev split (Sonnet 5.5, 100 dishes). Keep the two in sync and
+# re-run the eval before changing either.
+NATIVE_SYSTEM = """\
+You estimate the nutrition of a meal from a photo and/or the eater's description.
+
+Portion size is where estimates usually go wrong, and the usual error is \
+judging food heavier than it is: a pile looks taller and denser than it is, \
+and leaves, chopped vegetables and fried pieces trap a lot of air. Size each \
+portion like this:
+
+1. Find the scale. Identify the plate, bowl or container and its likely real \
+size (dinner plate about 26 cm across, side plate about 20 cm, cereal bowl \
+about 15 cm, takeaway box about 18 x 12 cm, standard fork about 19 cm long).
+2. For each food, estimate the share of the container it covers and how \
+deep it sits, and turn that into a weight. Leafy salad weighs very little \
+for its volume (a full dinner plate of loose greens is about 60-80 g); dense \
+foods like meat, rice and potatoes weigh more.
+3. Cross-check against typical servings and move towards them if you are far \
+off without a clear visual reason: cooked rice or pasta side 120-180 g; \
+chicken breast 120-170 g; steak 150-250 g; a fried egg 45 g; a slice of \
+bread 30-40 g; a slice of pizza 100-130 g; roasted vegetables side 80-120 g; \
+a tablespoon of dressing or sauce 15 g.
+
+Then give calories, protein, carbohydrate and fat for each item at that \
+weight, using typical nutrition values for the food as cooked. Count cooking \
+fats and sauces you can see or that the description mentions; do not add fat \
+there is no sign of. If the eater describes the portion, trust that over the \
+photo.
+
+Respond with ONLY this JSON, no prose:
+{"items": [{"name": "...", "weight_g": 0, "calories": 0, "protein_g": 0, \
+"carbs_g": 0, "fat_g": 0}]}"""
+
+
+# Objects people put in a food photo for scale, and their real sizes. When the
+# eater mentions one, its size goes into the prompt so the model can measure
+# portions against it (portion size is nearly all of the estimation error).
+REFERENCE_OBJECTS = {
+    ("credit card", "bank card", "debit card", "id card", "card"):
+        "a standard bank/ID card is 85.6 x 54 mm",
+    ("coin",): "a coin is about 2.2-2.6 cm across (UAE 1 dirham 2.4 cm, US quarter 2.4 cm, "
+               "1 euro 2.3 cm, UK pound 2.3 cm)",
+    ("fork",): "a dinner fork is about 19 cm long",
+    ("spoon", "tablespoon"): "a tablespoon is about 18 cm long",
+    ("phone", "iphone"): "a phone is about 15 x 7 cm",
+}
+
+
+def scale_references(text: str | None) -> list[str]:
+    import re
+
+    t = (text or "").lower()
+    found = []
+    for words, size in REFERENCE_OBJECTS.items():
+        if any(re.search(rf"\b{re.escape(w)}s?\b", t) for w in words):
+            found.append(size)
+    return found
+
+
+def build_native_user_message(description: str | None, scale_hint: str | None = None) -> str:
+    text = (f"The eater says: {description}" if description
+            else "No description was given; use the photo alone.")
+    sizes = scale_references(description)
+    if scale_hint:
+        sizes.insert(0, scale_hint)
+    if sizes:
+        text += ("\nKnown sizes for scale: " + "; ".join(sizes) + ". Measure each portion "
+                 "against these instead of typical container sizes when they are in the photo.")
+    return text

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import re
 from enum import Enum
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
-ItemSource = Literal["usda", "barcode", "label_ocr", "fallback"]
+ItemSource = Literal["usda", "barcode", "label_ocr", "fallback", "llm"]
 
 
 class ImageQuality(str, Enum):
@@ -50,6 +51,24 @@ class Dimensions(BaseModel):
     length_cm: float = 0
     width_cm: float = 0
     height_cm: float = 0
+
+    @field_validator("length_cm", "width_cm", "height_cm", mode="before")
+    @classmethod
+    def _lenient_number(cls, v):
+        """Accept what models actually write ("1.5-3", "~4 cm", "variable").
+
+        Dimensions are only a portion-size hint, so a range becomes its
+        midpoint and anything unparseable becomes 0 instead of failing the
+        whole Stage 1 analysis.
+        """
+        if v is None:
+            return 0
+        if isinstance(v, (int, float)):
+            return v
+        nums = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", str(v))]
+        if not nums:
+            return 0
+        return sum(nums[:2]) / len(nums[:2])
 
 
 class FoodItem(BaseModel):
