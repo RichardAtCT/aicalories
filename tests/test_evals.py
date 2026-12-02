@@ -214,3 +214,12 @@ def test_empty_estimates_are_counted(tmp_path):
     write_cases(ds, [_case(1, desc="x")])
     s = asyncio.run(run(Zero(), str(ds), "text", tmp_path / "r", quiet=True))
     assert s["ok"] == 1 and s["empty"] == 1
+
+
+def test_native_prompt_variants():
+    from evals.native_prompts import PROMPTS
+
+    for name, text in PROMPTS.items():
+        assert '"items"' in text and "weight_g" in text, name
+    with pytest.raises(SystemExit):
+        systems.build_system("native", prompt="nope")

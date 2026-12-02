@@ -106,22 +106,6 @@ class PipelineSystem:
         )
 
 
-NATIVE_SYSTEM = """\
-You estimate the nutrition of a meal from a photo and/or the eater's description.
-
-List every distinct food or drink. For each, judge its portion from visual cues \
-(plate and cutlery size, item proportions) and from the description, then \
-estimate its weight in grams and its calories, protein, carbohydrate and fat \
-for that weight, using your knowledge of typical nutrition values. Count \
-cooking fats and sauces you can see or that the description mentions; do not \
-add fat that there is no sign of. Do not inflate portions to be safe: give \
-your single best estimate.
-
-Respond with ONLY this JSON, no prose:
-{"items": [{"name": "...", "weight_g": 0, "calories": 0, "protein_g": 0, \
-"carbs_g": 0, "fat_g": 0}]}"""
-
-
 class NativeSystem:
     """One model call that reads the photo and estimates totals directly.
 
@@ -132,9 +116,15 @@ class NativeSystem:
 
     name = "native"
 
-    def __init__(self, provider: str | None = None, model: str | None = None, **_ignored):
+    def __init__(self, provider: str | None = None, model: str | None = None,
+                 prompt: str = "v1", **_ignored):
         from calorie_estimator import CalorieEstimator
 
+        from .native_prompts import PROMPTS
+
+        if prompt not in PROMPTS:
+            raise SystemExit(f"Unknown prompt {prompt!r}. Known: {', '.join(PROMPTS)}")
+        self.prompt_name, self.system_prompt = prompt, PROMPTS[prompt]
         opts = {}
         if provider:
             opts["provider"] = provider
@@ -144,7 +134,7 @@ class NativeSystem:
 
     def describe(self) -> dict:
         return {"system": self.name, "provider": self.estimator.provider,
-                "model": getattr(self.estimator, "model", None)}
+                "model": getattr(self.estimator, "model", None), "prompt": self.prompt_name}
 
     async def predict(self, case: Case, root: Path, mode: Mode) -> Prediction:
         import base64
@@ -157,7 +147,7 @@ class NativeSystem:
         b64 = base64.b64encode(image).decode() if image else None
         media = _detect_media_type(image) if image else None
         text = await self.estimator._call_llm(
-            system=NATIVE_SYSTEM, user_text=user, image_b64=b64, media_type=media)
+            system=self.system_prompt, user_text=user, image_b64=b64, media_type=media)
         items = _parse_json(text).get("items") or []
 
         def tot(key: str) -> float:

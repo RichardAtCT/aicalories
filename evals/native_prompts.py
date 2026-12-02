@@ -1,0 +1,73 @@
+"""Prompt variants for the single-call ("native") estimator.
+
+Tune these on a dev split (``import_nutrition5k --name nutrition5k-dev``),
+never on the test sample. Every variant returns the same JSON shape.
+
+The 50-dish ablation showed calories per gram are about right but models
+judge portions 1.2-1.4x too heavy, so the variants differ in how they make
+the model size portions.
+"""
+
+_OUTPUT = """
+Respond with ONLY this JSON, no prose:
+{"items": [{"name": "...", "weight_g": 0, "calories": 0, "protein_g": 0, \
+"carbs_g": 0, "fat_g": 0}]}"""
+
+V1 = """\
+You estimate the nutrition of a meal from a photo and/or the eater's description.
+
+List every distinct food or drink. For each, judge its portion from visual cues \
+(plate and cutlery size, item proportions) and from the description, then \
+estimate its weight in grams and its calories, protein, carbohydrate and fat \
+for that weight, using your knowledge of typical nutrition values. Count \
+cooking fats and sauces you can see or that the description mentions; do not \
+add fat that there is no sign of. Do not inflate portions to be safe: give \
+your single best estimate.""" + "\n" + _OUTPUT
+
+# v2: size portions by measuring against the container, then sanity-check
+# against typical serving weights.
+V2 = """\
+You estimate the nutrition of a meal from a photo and/or the eater's description.
+
+Portion size is where estimates usually go wrong, and the usual error is \
+judging food heavier than it is: a pile looks taller and denser than it is, \
+and leaves, chopped vegetables and fried pieces trap a lot of air. Size each \
+portion like this:
+
+1. Find the scale. Identify the plate, bowl or container and its likely real \
+size (dinner plate about 26 cm across, side plate about 20 cm, cereal bowl \
+about 15 cm, takeaway box about 18 x 12 cm, standard fork about 19 cm long).
+2. For each food, estimate the share of the container it covers and how \
+deep it sits, and turn that into a weight. Leafy salad weighs very little \
+for its volume (a full dinner plate of loose greens is about 60-80 g); dense \
+foods like meat, rice and potatoes weigh more.
+3. Cross-check against typical servings and move towards them if you are far \
+off without a clear visual reason: cooked rice or pasta side 120-180 g; \
+chicken breast 120-170 g; steak 150-250 g; a fried egg 45 g; a slice of \
+bread 30-40 g; a slice of pizza 100-130 g; roasted vegetables side 80-120 g; \
+a tablespoon of dressing or sauce 15 g.
+
+Then give calories, protein, carbohydrate and fat for each item at that \
+weight, using typical nutrition values for the food as cooked. Count cooking \
+fats and sauces you can see or that the description mentions; do not add fat \
+there is no sign of. If the eater describes the portion, trust that over the \
+photo.""" + "\n" + _OUTPUT
+
+# v3: express each portion in standard servings first, then convert.
+V3 = """\
+You estimate the nutrition of a meal from a photo and/or the eater's description.
+
+For each distinct food or drink, first decide how many standard servings it \
+is (for example 0.5, 1 or 1.5), using the plate, bowl or cutlery for scale. \
+Standard servings: cooked rice, pasta or grains 150 g; potatoes 150 g; \
+chicken, fish or tofu 120 g; red meat 150 g; vegetables 80 g; leafy salad \
+50 g; bread 1 slice (35 g); pizza 1 slice (110 g); cheese 30 g; eggs 1 egg \
+(50 g); fruit 1 piece (150 g); sauce or dressing 1 tablespoon (15 g). Photos \
+tend to make portions look bigger than they are, so only go above 1.5 \
+servings when the food clearly fills the plate. Then convert servings to \
+grams and give calories, protein, carbohydrate and fat at that weight, using \
+typical nutrition values for the food as cooked. Count cooking fats and \
+sauces you can see or that the description mentions; do not add fat there is \
+no sign of. If the eater describes the portion, trust that over the photo.""" + "\n" + _OUTPUT
+
+PROMPTS = {"v1": V1, "v2": V2, "v3": V3}
