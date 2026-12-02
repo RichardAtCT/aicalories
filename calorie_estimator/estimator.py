@@ -136,6 +136,7 @@ class CalorieEstimator:
         description: str | None = None,
         media_type: str | None = None,
         barcode_hint: str | None = None,
+        depth_volume_ml: float | None = None,
     ) -> MealEstimate:
         """Run the full estimation pipeline.
 
@@ -148,6 +149,9 @@ class CalorieEstimator:
                 attach a pending Open Food Facts contribution to the result.
                 Callers typically set this after a previous turn returned a
                 MealEstimate with ``needs_label_photo_for_barcode`` populated.
+            depth_volume_ml: Food volume measured by a depth sensor (phone
+                LiDAR), if available. Native method only: the model's portion
+                weights are pulled part-way towards the weight this implies.
 
         Returns:
             MealEstimate with per-item breakdown and totals.
@@ -168,7 +172,8 @@ class CalorieEstimator:
             return stage_0_result
 
         if self.method == "native":
-            return await self._estimate_native(image_b64, media_type, description)
+            est = await self._estimate_native(image_b64, media_type, description)
+            return apply_depth_volume(est, depth_volume_ml) if depth_volume_ml else est
 
         # ── Stage 1: Visual Analysis ─────────────────────────
         logger.info("Stage 1: Visual analysis")
@@ -1230,6 +1235,29 @@ class CalorieEstimator:
 
 
 # ── Helpers ──────────────────────────────────────────────────
+
+
+# Depth blend, fitted on 300 Nutrition5k dishes (evals.depth_blend): food is
+# about 1.3 ml per gram, and the best weight is model^0.55 * depth^0.45. On
+# held-out test dishes this cut calorie MAE from 117 to 91 kcal.
+DEPTH_ML_PER_G = 1.30
+DEPTH_WEIGHT = 0.45
+
+
+def apply_depth_volume(est: MealEstimate, volume_ml: float) -> MealEstimate:
+    """Scale an estimate towards the weight implied by a measured food volume."""
+    w = sum(i.weight_g for i in est.items)
+    if w <= 0 or volume_ml <= 0:
+        return est
+    f = (volume_ml / DEPTH_ML_PER_G / w) ** DEPTH_WEIGHT
+    items = [i.model_copy(update={"weight_g": round(i.weight_g * f, 0),
+                                  "nutrients": i.nutrients.scale(f)}) for i in est.items]
+    return est.model_copy(update={
+        "items": items, "total": est.total.scale(f),
+        "total_with_hidden": est.total_with_hidden.scale(f),
+        "warnings": est.warnings + [f"Portions adjusted x{f:.2f} using the depth-measured volume "
+                                    f"({volume_ml:.0f} ml)."],
+    })
 
 
 def _detect_media_type(image_bytes: bytes) -> str:

@@ -103,3 +103,17 @@ def test_anthropic_call_skips_thinking_blocks(monkeypatch):
     est = CalorieEstimator(provider="anthropic", api_key="x")
     out = asyncio.run(est._call_anthropic("s", "u", None, None))
     assert out == '{"items": []}' and est.usage["input_tokens"] == 10
+
+
+def test_apply_depth_volume():
+    from calorie_estimator.estimator import DEPTH_ML_PER_G, DEPTH_WEIGHT, apply_depth_volume
+    from calorie_estimator.models import ItemEstimate, MealEstimate, NutrientProfile
+
+    n = NutrientProfile(calories=400, protein_g=20, carbs_g=40, fat_g=15)
+    est = MealEstimate(items=[ItemEstimate(name="rice", weight_g=200, nutrients=n, confidence=0.6, source="llm")],
+                       total=n, total_with_hidden=n)
+    out = apply_depth_volume(est, volume_ml=200 * 2 * DEPTH_ML_PER_G)   # depth says twice as heavy
+    f = 2 ** DEPTH_WEIGHT
+    assert abs(out.total.calories - 400 * f) < 0.5 and abs(out.items[0].weight_g - 200 * f) < 1
+    assert "depth" in out.warnings[-1]
+    assert apply_depth_volume(est, 0) is est
