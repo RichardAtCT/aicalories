@@ -124,7 +124,7 @@ class NativeSystem:
 
     def __init__(self, provider: str | None = None, model: str | None = None,
                  prompt: str = "v1", samples: int = 1, scale_hint: str | None = None,
-                 **_ignored):
+                 depth_hint: bool = False, **_ignored):
         from calorie_estimator import CalorieEstimator
 
         from .native_prompts import PROMPTS
@@ -134,6 +134,7 @@ class NativeSystem:
         self.prompt_name, self.system_prompt = prompt, PROMPTS[prompt]
         self.samples = max(1, samples or 1)
         self.scale_hint = scale_hint
+        self.depth_hint = depth_hint
         opts = {}
         if provider:
             opts["provider"] = provider
@@ -144,7 +145,8 @@ class NativeSystem:
     def describe(self) -> dict:
         return {"system": self.name, "provider": self.estimator.provider,
                 "model": getattr(self.estimator, "model", None), "prompt": self.prompt_name,
-                "samples": self.samples, "scale_hint": self.scale_hint}
+                "samples": self.samples, "scale_hint": self.scale_hint,
+                "depth_hint": self.depth_hint}
 
     async def predict(self, case: Case, root: Path, mode: Mode) -> Prediction:
         import asyncio
@@ -158,6 +160,13 @@ class NativeSystem:
         image, description = case_inputs(case, root, mode)
         hint = (case.meta or {}).get("scale_hint") or self.scale_hint
         user = build_native_user_message(description, hint)
+        if self.depth_hint:
+            from .depth import depth_hint_text
+
+            depth = (case.meta or {}).get("depth")
+            if not depth:
+                raise SkipCase("no depth measurement (run python -m evals.depth)")
+            user += "\n" + depth_hint_text(depth)
         b64 = base64.b64encode(image).decode() if image else None
         media = _detect_media_type(image) if image else None
 

@@ -442,3 +442,47 @@ def test_fewshot_system(tmp_path, monkeypatch):
     c = _usage_cost(s, None)
     # 100 in + 0.1*5000 cached = 600 input-equivalent at $2/M, 20 out at $10/M
     assert c["usd"] == round((600 * 2 + 20 * 10) / 1e6, 4)
+
+
+def test_depth_features_on_synthetic_plate():
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("scipy")
+    import io
+
+    from PIL import Image
+
+    from evals.depth import depth_features, depth_hint_text
+
+    a = np.full((480, 640), 4100, dtype=np.uint16)          # table at 41 cm (0.1 mm units)
+    a[60:420, 140:500] = 3500                                # plate floor 6 cm above it
+    a[200:280, 280:360] = 3200                               # 3 cm tall block of food, 80x80 px
+    buf = io.BytesIO()
+    Image.fromarray(a).save(buf, format="PNG")
+    f = depth_features(buf.getvalue())
+    # 80 px at 35 cm with fx 616 is ~4.5 cm, so ~20 cm2 and ~60 ml.
+    assert 15 < f["area_cm2"] < 26 and 45 < f["volume_ml"] < 80 and f["height_cm"] == 3.0
+    assert "ml" in depth_hint_text(f)
+
+
+def test_native_depth_hint(tmp_path, monkeypatch):
+    import calorie_estimator
+
+    seen = []
+
+    class FakeEstimator:
+        def __init__(self, **kw):
+            self.provider, self.model = "fake", None
+
+        async def _call_llm(self, system, user_text, image_b64=None, media_type=None):
+            seen.append(user_text)
+            return '{"items": []}'
+
+    monkeypatch.setattr(calorie_estimator, "CalorieEstimator", FakeEstimator)
+    (tmp_path / "m.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 20)
+    s = systems.build_system("native", prompt="v2", depth_hint=True)
+    with pytest.raises(SkipCase):
+        asyncio.run(s.predict(_case(1, image="m.png"), tmp_path, "image"))
+    c = _case(2, image="m.png").model_copy(update={"meta": {"depth": {
+        "volume_ml": 310, "area_cm2": 150, "height_cm": 3.2}}})
+    asyncio.run(s.predict(c, tmp_path, "image"))
+    assert "about 310 ml" in seen[-1]

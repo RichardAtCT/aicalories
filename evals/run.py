@@ -238,6 +238,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--examples", default="nutrition5k-cal",
                     help="fewshot: dataset the worked examples come from")
     ap.add_argument("--n-examples", type=int, default=4, help="fewshot: number of worked examples")
+    ap.add_argument("--depth-hint", action="store_true",
+                    help="native: pass the depth-sensor food volume (python -m evals.depth first)")
     ap.add_argument("--samples", type=int, default=1,
                     help="native: independent calls per case, median taken")
     ap.add_argument("--no-bias-correction", action="store_true",
@@ -261,7 +263,8 @@ def main(argv: list[str] | None = None) -> None:
                           bias_correction=not args.no_bias_correction,
                           prompt=args.prompt, method=args.method,
                           samples=args.samples, scale_hint=args.scale_hint,
-                          examples=args.examples, n_examples=args.n_examples)
+                          examples=args.examples, n_examples=args.n_examples,
+                          depth_hint=args.depth_hint)
     out = args.out
     if out is None:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
