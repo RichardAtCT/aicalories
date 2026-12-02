@@ -384,3 +384,13 @@ def test_add_meal_scale(tmp_path):
                    "--id", "s1", "--scale", "plate 27 cm", "--dataset", str(ds)])
     _, [c] = load_cases(str(ds), include_unverified=True)
     assert c.meta == {"scale_hint": "plate 27 cm"}
+
+
+def test_reference_objects_in_description():
+    from calorie_estimator.prompts import build_native_user_message
+
+    msg = build_native_user_message("steak and chips, credit card beside the plate")
+    assert "85.6 x 54 mm" in msg
+    assert "Known sizes" not in build_native_user_message("carbonara with cardamom tea")
+    both = build_native_user_message("rice, coin for scale", "plate 27 cm")
+    assert both.index("plate 27 cm") < both.index("coin is about")

@@ -468,12 +468,38 @@ Respond with ONLY this JSON, no prose:
 "carbs_g": 0, "fat_g": 0}]}"""
 
 
+# Objects people put in a food photo for scale, and their real sizes. When the
+# eater mentions one, its size goes into the prompt so the model can measure
+# portions against it (portion size is nearly all of the estimation error).
+REFERENCE_OBJECTS = {
+    ("credit card", "bank card", "debit card", "id card", "card"):
+        "a standard bank/ID card is 85.6 x 54 mm",
+    ("coin",): "a coin is about 2.2-2.6 cm across (UAE 1 dirham 2.4 cm, US quarter 2.4 cm, "
+               "1 euro 2.3 cm, UK pound 2.3 cm)",
+    ("fork",): "a dinner fork is about 19 cm long",
+    ("spoon", "tablespoon"): "a tablespoon is about 18 cm long",
+    ("phone", "iphone"): "a phone is about 15 x 7 cm",
+}
+
+
+def scale_references(text: str | None) -> list[str]:
+    import re
+
+    t = (text or "").lower()
+    found = []
+    for words, size in REFERENCE_OBJECTS.items():
+        if any(re.search(rf"\b{re.escape(w)}s?\b", t) for w in words):
+            found.append(size)
+    return found
+
+
 def build_native_user_message(description: str | None, scale_hint: str | None = None) -> str:
     text = (f"The eater says: {description}" if description
             else "No description was given; use the photo alone.")
+    sizes = scale_references(description)
     if scale_hint:
-        # A known size (the eater's usual plate, a card in shot) anchors portion
-        # sizing, which is where nearly all of the estimation error is.
-        text += (f"\nKnown sizes for scale: {scale_hint}. Use these instead of "
-                 "typical container sizes when the item is in the photo.")
+        sizes.insert(0, scale_hint)
+    if sizes:
+        text += ("\nKnown sizes for scale: " + "; ".join(sizes) + ". Measure each portion "
+                 "against these instead of typical container sizes when they are in the photo.")
     return text
