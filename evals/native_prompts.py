@@ -70,4 +70,14 @@ typical nutrition values for the food as cooked. Count cooking fats and \
 sauces you can see or that the description mentions; do not add fat there is \
 no sign of. If the eater describes the portion, trust that over the photo.""" + "\n" + _OUTPUT
 
-PROMPTS = {"v1": V1, "v2": V2, "v3": V3}
+# v5: v2 plus a rule for named components. On the 300-dish set the worst
+# misses were protein salads read as a few hundred kcal: the leaves hid
+# 200+ g of chicken or steak that the eater's text named.
+V5 = V2.replace(
+    "photo.\n",
+    "photo.\n\nWhen the eater names a component, count it even if you can barely "
+    "see it: toppings and proteins often sit under leaves or sauce. Give each named "
+    "meat, fish, tofu, cheese, nut or dressing a typical portion unless the photo "
+    "clearly shows only a little of it.\n", 1)
+
+PROMPTS = {"v1": V1, "v2": V2, "v3": V3, "v5": V5}
