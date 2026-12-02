@@ -30,25 +30,31 @@ RIM_PX = 45      # ignore this band at the plate's edge
 FOOD_MM = 5.0    # minimum height above the plate floor
 
 
-def depth_features(png: bytes) -> dict | None:
+def food_volume(depth_mm, fx: float = FX, rim_px: int = RIM_PX, food_mm: float = FOOD_MM) -> dict | None:
+    """Food volume from an overhead depth map in millimetres (0 = no reading).
+
+    Source-agnostic: works for Nutrition5k's RealSense frames and for a phone
+    depth map converted to mm, given the camera's focal length in pixels at
+    the depth map's resolution (scale it if the map is downsampled).
+    """
     import numpy as np
-    from PIL import Image
     from scipy.ndimage import binary_erosion, binary_fill_holes
 
-    a = np.array(Image.open(io.BytesIO(png))).astype(float)
-    if not (a > 0).any():
-        return None
-    if np.median(a[a > 0]) > 1000:  # most files are in 0.1 mm, some in mm
-        a = a / 10.0
+    a = np.asarray(depth_mm, dtype=float)
     valid = a > 0
+    if not valid.any():
+        return None
     H, W = a.shape
-    border = np.concatenate([a[:, :40].ravel(), a[:, -40:].ravel()])
-    border = border[(border > 200) & (border < 600)]
-    if border.size < 500:
+    edge = max(4, W // 16)
+    border = np.concatenate([a[:, :edge].ravel(), a[:, -edge:].ravel()])
+    border = border[border > 0]
+    centre = np.median(a[H // 4:3 * H // 4, W // 4:3 * W // 4][valid[H // 4:3 * H // 4, W // 4:3 * W // 4]])
+    border = border[np.abs(border - centre) < 300]   # drop the floor / far background
+    if border.size < 50:
         return None
     table = np.median(border)
     raised = valid & (a < table - 20) & (a > table - 250)
-    if raised.sum() < 5000:
+    if raised.sum() < 0.016 * H * W:
         return None
     ys, xs = np.nonzero(raised)
     zs = a[raised]
@@ -60,10 +66,11 @@ def depth_features(png: bytes) -> dict | None:
         coef, *_ = np.linalg.lstsq(A[keep], zs[far][keep], rcond=None)
     yy, xx = np.mgrid[0:H, 0:W]
     plane = coef[0] * xx + coef[1] * yy + coef[2]
-    inner = binary_erosion(binary_fill_holes(raised), iterations=RIM_PX)
+    rim = max(1, round(rim_px * W / 640))
+    inner = binary_erosion(binary_fill_holes(raised), iterations=rim)
     h = np.where(raised & inner, plane - a, 0.0)          # mm above the floor
-    pix_cm2 = (a / FX) ** 2 / 100.0
-    food = h > FOOD_MM
+    pix_cm2 = (a / fx) ** 2 / 100.0
+    food = h > food_mm
     if food.sum() < 50:
         return {"volume_ml": 0.0, "area_cm2": 0.0, "height_cm": 0.0}
     return {
@@ -71,6 +78,19 @@ def depth_features(png: bytes) -> dict | None:
         "area_cm2": round(float((pix_cm2 * food).sum()), 1),
         "height_cm": round(float(np.percentile(h[food], 95)) / 10, 1),
     }
+
+
+def depth_features(png: bytes) -> dict | None:
+    """Nutrition5k overhead depth PNG (0.1 mm units, some files in mm)."""
+    import numpy as np
+    from PIL import Image
+
+    a = np.array(Image.open(io.BytesIO(png))).astype(float)
+    if not (a > 0).any():
+        return None
+    if np.median(a[a > 0]) > 1000:
+        a = a / 10.0
+    return food_volume(a)
 
 
 def depth_hint_text(d: dict) -> str:
