@@ -350,3 +350,37 @@ def test_twostep_system(tmp_path, monkeypatch):
     p = asyncio.run(s.predict(_case(1, image="m.png"), tmp_path, "image"))
     assert p.calories == 332 and p.raw["weight_g"] == 250
     assert [img for _, img in s.estimator.calls] == [True, False]  # photo only in step 1
+
+
+def test_scale_hint_reaches_the_prompt(tmp_path, monkeypatch):
+    import calorie_estimator
+    from calorie_estimator.prompts import build_native_user_message
+
+    assert "27 cm" in build_native_user_message("pasta", "plate 27 cm across")
+    assert "Known sizes" not in build_native_user_message("pasta")
+
+    seen = []
+
+    class FakeEstimator:
+        def __init__(self, **kw):
+            self.provider, self.model = "fake", None
+
+        async def _call_llm(self, system, user_text, image_b64=None, media_type=None):
+            seen.append(user_text)
+            return '{"items": []}'
+
+    monkeypatch.setattr(calorie_estimator, "CalorieEstimator", FakeEstimator)
+    (tmp_path / "m.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 20)
+    s = systems.build_system("native", prompt="v2", scale_hint="bowl 15 cm")
+    asyncio.run(s.predict(_case(1, image="m.png"), tmp_path, "image"))
+    c = _case(2, image="m.png").model_copy(update={"meta": {"scale_hint": "card in shot"}})
+    asyncio.run(s.predict(c, tmp_path, "image"))
+    assert "bowl 15 cm" in seen[0] and "card in shot" in seen[1]
+
+
+def test_add_meal_scale(tmp_path):
+    ds = tmp_path / "mine"
+    add_meal.main(["--kcal", "500", "--protein", "30", "--carbs", "50", "--fat", "20", "--desc", "x",
+                   "--id", "s1", "--scale", "plate 27 cm", "--dataset", str(ds)])
+    _, [c] = load_cases(str(ds), include_unverified=True)
+    assert c.meta == {"scale_hint": "plate 27 cm"}

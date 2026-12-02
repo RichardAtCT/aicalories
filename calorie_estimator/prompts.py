@@ -468,7 +468,12 @@ Respond with ONLY this JSON, no prose:
 "carbs_g": 0, "fat_g": 0}]}"""
 
 
-def build_native_user_message(description: str | None) -> str:
-    if description:
-        return f"The eater says: {description}"
-    return "No description was given; use the photo alone."
+def build_native_user_message(description: str | None, scale_hint: str | None = None) -> str:
+    text = (f"The eater says: {description}" if description
+            else "No description was given; use the photo alone.")
+    if scale_hint:
+        # A known size (the eater's usual plate, a card in shot) anchors portion
+        # sizing, which is where nearly all of the estimation error is.
+        text += (f"\nKnown sizes for scale: {scale_hint}. Use these instead of "
+                 "typical container sizes when the item is in the photo.")
+    return text

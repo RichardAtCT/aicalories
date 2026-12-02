@@ -37,6 +37,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--id", help="case id (default: date + description)")
     ap.add_argument("--tag", action="append", default=[])
     ap.add_argument("--notes", default="", help="how the truth was measured, caveats")
+    ap.add_argument("--scale", help="known size in the photo, e.g. 'plate 27 cm across' or "
+                                    "'credit card next to the plate'")
     ap.add_argument("--verified", action="store_true")
     ap.add_argument("--dataset", default="my_meals")
     args = ap.parse_args(argv)
@@ -65,6 +67,7 @@ def main(argv: list[str] | None = None) -> None:
         truth=Truth(calories=args.kcal, protein_g=args.protein, carbs_g=args.carbs,
                     fat_g=args.fat, mass_g=args.mass),
         verified=args.verified, tags=args.tag, notes=args.notes,
+        meta={"scale_hint": args.scale} if args.scale else {},
     )
     cases = [c for c in cases if c.id != case_id] + [case]
     write_cases(root, cases)

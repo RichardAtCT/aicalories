@@ -92,8 +92,11 @@ class CalorieEstimator:
         temperature: float = 0.1,
         bias_corrections: dict[FoodCategory, float] | None = None,
         method: Literal["pipeline", "native"] | None = None,
+        scale_hint: str | None = None,
     ):
         self.provider = provider
+        # e.g. "dinner plates are 27 cm across, bowls 15 cm". Native method only.
+        self.scale_hint = scale_hint or os.environ.get("CALORIE_ESTIMATOR_SCALE_HINT") or None
         # "native" (default): one vision call that estimates nutrition directly
         # (see _estimate_native). "pipeline": the 4-stage USDA pipeline, which
         # scored worse on the Nutrition5k eval (evals/README.md). Barcode and
@@ -281,7 +284,7 @@ class CalorieEstimator:
         and once on an empty item list (then returns an empty estimate with a
         warning, like the pipeline does).
         """
-        user_text = build_native_user_message(description)
+        user_text = build_native_user_message(description, self.scale_hint)
         items_raw: list[dict] = []
         for attempt in range(2):
             text = await self._call_llm(

@@ -150,6 +150,11 @@ python -m evals.add_meal ~/Downloads/lunch.jpg \
   --tag home --tag regional --notes "weighed, oil from recipe"
 ```
 
+Add `--scale "plate 27 cm across"` (or "credit card beside the plate") when the
+photo has something of known size; it is passed to the estimator as a scale
+reference. `run --scale-hint "..."` applies one hint to every case instead,
+which is how to test the `CALORIE_ESTIMATOR_SCALE_HINT` setting.
+
 New meals are **unverified** until you re-run the command with the same `--id`
 and `--verified`, or set `"verified": true` in `datasets/my_meals/cases.jsonl`.
 Runs skip unverified meals unless given `--include-unverified`. A photo is

@@ -64,13 +64,15 @@ class PipelineSystem:
 
     def __init__(self, provider: str | None = None, model: str | None = None,
                  use_hidden: bool = True, bias_correction: bool = True,
-                 method: str | None = None, **_ignored):
+                 method: str | None = None, scale_hint: str | None = None, **_ignored):
         # _ignored: CLI options meant for other systems (--prompt, --samples).
         from calorie_estimator import CalorieEstimator
 
         opts: dict = {"apply_bias_correction": bias_correction}
         if method:
             opts["method"] = method
+        if scale_hint:
+            opts["scale_hint"] = scale_hint
         if provider:
             opts["provider"] = provider
         if model:
@@ -121,7 +123,8 @@ class NativeSystem:
     name = "native"
 
     def __init__(self, provider: str | None = None, model: str | None = None,
-                 prompt: str = "v1", samples: int = 1, **_ignored):
+                 prompt: str = "v1", samples: int = 1, scale_hint: str | None = None,
+                 **_ignored):
         from calorie_estimator import CalorieEstimator
 
         from .native_prompts import PROMPTS
@@ -130,6 +133,7 @@ class NativeSystem:
             raise SystemExit(f"Unknown prompt {prompt!r}. Known: {', '.join(PROMPTS)}")
         self.prompt_name, self.system_prompt = prompt, PROMPTS[prompt]
         self.samples = max(1, samples or 1)
+        self.scale_hint = scale_hint
         opts = {}
         if provider:
             opts["provider"] = provider
@@ -140,7 +144,7 @@ class NativeSystem:
     def describe(self) -> dict:
         return {"system": self.name, "provider": self.estimator.provider,
                 "model": getattr(self.estimator, "model", None), "prompt": self.prompt_name,
-                "samples": self.samples}
+                "samples": self.samples, "scale_hint": self.scale_hint}
 
     async def predict(self, case: Case, root: Path, mode: Mode) -> Prediction:
         import asyncio
@@ -149,9 +153,11 @@ class NativeSystem:
 
         from calorie_estimator.estimator import _detect_media_type, _parse_json
 
+        from calorie_estimator.prompts import build_native_user_message
+
         image, description = case_inputs(case, root, mode)
-        user = (f"The eater says: {description}" if description
-                else "No description was given; use the photo alone.")
+        hint = (case.meta or {}).get("scale_hint") or self.scale_hint
+        user = build_native_user_message(description, hint)
         b64 = base64.b64encode(image).decode() if image else None
         media = _detect_media_type(image) if image else None
 

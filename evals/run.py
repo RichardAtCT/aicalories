@@ -227,6 +227,9 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--method", choices=["pipeline", "native"],
                     help="pipeline system: CalorieEstimator method (default: its own default)")
     ap.add_argument("--prompt", default="v1", help="native: prompt variant from evals/native_prompts.py")
+    ap.add_argument("--scale-hint",
+                    help="known sizes passed with every photo, e.g. 'dinner plate 27 cm across'. "
+                         "A case's meta.scale_hint overrides it")
     ap.add_argument("--samples", type=int, default=1,
                     help="native: independent calls per case, median taken")
     ap.add_argument("--no-bias-correction", action="store_true",
@@ -249,7 +252,7 @@ def main(argv: list[str] | None = None) -> None:
                           use_hidden=not args.no_hidden,
                           bias_correction=not args.no_bias_correction,
                           prompt=args.prompt, method=args.method,
-                          samples=args.samples)
+                          samples=args.samples, scale_hint=args.scale_hint)
     out = args.out
     if out is None:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
