@@ -139,6 +139,8 @@ class CalorieEstimator:
             raise ValueError(f"Unsupported provider: {provider}")
 
         self.usda = USDAClient(api_key=usda_api_key)
+        # Running token totals for API providers (read by the evals for cost).
+        self.usage = {"calls": 0, "input_tokens": 0, "output_tokens": 0}
         self.off = OpenFoodFactsClient()
 
     async def estimate(
@@ -1136,6 +1138,11 @@ class CalorieEstimator:
             system=system,
             messages=[{"role": "user", "content": content}],
         )
+        u = getattr(message, "usage", None)
+        if u is not None:
+            self.usage["calls"] += 1
+            self.usage["input_tokens"] += getattr(u, "input_tokens", 0) or 0
+            self.usage["output_tokens"] += getattr(u, "output_tokens", 0) or 0
 
         return message.content[0].text
 

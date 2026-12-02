@@ -280,3 +280,39 @@ def test_build_system_with_cli_defaults():
     s = systems.build_system("pipeline", provider="anthropic", model=None, use_hidden=True,
                              bias_correction=True, prompt="v1", method=None, samples=1)
     assert s.describe()["system"] == "pipeline"
+
+
+def test_run_records_api_cost_across_resumes(tmp_path):
+    class Priced(FlakySystem):
+        def __init__(self):
+            super().__init__()
+            self.estimator = type("E", (), {})()
+            self.estimator.model = "claude-sonnet-5-5"
+            self.estimator.usage = {"calls": 0, "input_tokens": 0, "output_tokens": 0}
+
+        async def predict(self, case, root, mode):
+            u = self.estimator.usage
+            u["calls"] += 1; u["input_tokens"] += 1000; u["output_tokens"] += 100
+            return await super().predict(case, root, mode)
+
+    ds = tmp_path / "ds"
+    write_cases(ds, [_case(i, desc="m") for i in range(2)])
+    out = tmp_path / "r"
+    s = asyncio.run(run(Priced(), str(ds), "text", out, quiet=True, limit=1))
+    assert s["cost"]["calls"] == 1 and s["cost"]["usd"] == 0.003  # 1000*2/1e6 + 100*10/1e6
+    s = asyncio.run(run(Priced(), str(ds), "text", out, quiet=True))
+    assert s["cost"]["calls"] == 2 and s["cost"]["usd"] == 0.006
+
+
+def test_calibrate_fit_and_apply():
+    from evals import calibrate
+
+    rows = [{"status": "ok", "truth": {"calories": 50 + 0.8 * p},
+             "prediction": {"calories": p, "protein_g": 10, "carbs_g": 10, "fat_g": 10}}
+            for p in range(100, 1100, 50)]
+    a, b = calibrate.fit(rows)
+    assert a == pytest.approx(50) and b == pytest.approx(0.8)
+    [r] = calibrate.apply([rows[-1]], a, b, 0.7, 1.1)  # pred 1050 -> 890
+    assert r["prediction"]["calories"] == pytest.approx(890)
+    assert r["prediction"]["fat_g"] == pytest.approx(10 * 890 / 1050)
+    assert calibrate.factor(50, a, b, 0.7, 1.1) == 1.1  # small snack not pushed past the cap

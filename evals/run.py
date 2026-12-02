@@ -36,6 +36,31 @@ _QUOTA_MARKERS = ("hit your", "usage limit", "rate limit", "rate_limit", "quota"
                   "overloaded", "credit balance")
 
 
+# USD per million tokens (input, output). Unknown models get no cost.
+PRICES = {
+    "claude-haiku-5-5": (0.10, 0.50),
+    "claude-sonnet-5-5": (2.0, 10.0),
+    "claude-opus-5-5": (4.0, 20.0),
+}
+
+
+def _usage_cost(system: System, prior: dict | None) -> dict | None:
+    est = getattr(system, "estimator", None)
+    usage = getattr(est, "usage", None)
+    if not usage or not usage.get("calls"):
+        return prior
+    tot = dict(prior or {"calls": 0, "input_tokens": 0, "output_tokens": 0, "usd": 0.0})
+    for k in ("calls", "input_tokens", "output_tokens"):
+        tot[k] = tot.get(k, 0) + usage[k]
+    price = PRICES.get(getattr(est, "model", "") or "")
+    if price:
+        tot["usd"] = round(tot.get("usd", 0.0) + (usage["input_tokens"] * price[0]
+                                                  + usage["output_tokens"] * price[1]) / 1e6, 4)
+    else:
+        tot["usd"] = None
+    return tot
+
+
 def _is_quota_error(text: str) -> bool:
     t = text.lower()
     return any(m in t for m in _QUOTA_MARKERS)
@@ -153,6 +178,16 @@ async def run(system: System, dataset: str, mode: str, out: Path, limit: int | N
     # Score only the cases in this selection, latest row per id.
     rows = [done[c.id] for c in cases if c.id in done]
     summary = score_rows(rows)
+    # Cost adds up across resumes of the same run directory.
+    prior = None
+    if (out / "summary.json").exists():
+        try:
+            prior = json.loads((out / "summary.json").read_text()).get("cost")
+        except ValueError:
+            pass
+    cost = _usage_cost(system, prior)
+    if cost:
+        summary["cost"] = cost
     if aborted:
         summary["aborted"] = aborted
         summary["not_run"] = len(cases) - len(rows)

@@ -80,6 +80,11 @@ def format_summary(summary: dict, title: str = "") -> str:
         + (f"  latency p50 {summary['latency_s']['p50']}s p90 {summary['latency_s']['p90']}s"
            if "latency_s" in summary else "")
     )
+    if summary.get("cost"):
+        c = summary["cost"]
+        usd = "unknown price" if c.get("usd") is None else f"${c['usd']:.2f}"
+        lines.append(f"cost {usd}  ({c['calls']} calls, {c['input_tokens']:,} in / "
+                     f"{c['output_tokens']:,} out tokens)")
     if summary.get("aborted"):
         lines.append(f"STOPPED EARLY on a usage/rate limit, {summary['not_run']} cases not run: "
                      f"{summary['aborted']}")
