@@ -486,3 +486,16 @@ def test_native_depth_hint(tmp_path, monkeypatch):
         "volume_ml": 310, "area_cm2": 150, "height_cm": 3.2}}})
     asyncio.run(s.predict(c, tmp_path, "image"))
     assert "about 310 ml" in seen[-1]
+
+
+def test_depth_blend_fit():
+    from evals import depth_blend
+
+    rows = []
+    for i, (w, true_w) in enumerate([(200, 300), (300, 300), (400, 300), (150, 450), (500, 250)] * 4):
+        rows.append({"id": f"c{i}", "status": "ok", "_w": w, "_vol": true_w * 1.2,
+                     "truth": {"calories": true_w * 1.5, "protein_g": 10, "carbs_g": 10, "fat_g": 10},
+                     "prediction": {"calories": w * 1.5, "protein_g": 10, "carbs_g": 10, "fat_g": 10}})
+    k, a = depth_blend.fit(rows)
+    assert abs(k - 1.2) < 0.06 and a > 0.9   # depth is exact here, so trust it fully
+    assert score_rows(depth_blend.apply(rows, k, a))["nutrients"]["calories"]["mae"] < 5
