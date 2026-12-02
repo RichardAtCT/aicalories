@@ -129,6 +129,13 @@ your Claude plan.
 - Error pattern that remains: big plates under, small plates over (the model
   pulls guesses towards a typical meal). No prompt rule, calibration or
   sampling fixed it without hurting the rest.
+- Where the error comes from: predicted kcal per gram matches the truth
+  (median ratio 1.00-1.01 in every run), so almost all of the error is portion
+  weight. Small dishes are weighed 20-25% heavy, big ones 6-19% light. A
+  two-step design (`--system twostep`: size portions from the photo, then
+  nutrition from the weights) weighed slightly better but added weight across
+  the board: dev 108 vs 104, test 122 vs 117. Any amount the eater gives
+  ("200 g chicken", "half the rice") goes straight at the real error source.
 - Remaining big misses are salads with hidden calories (dressing, avocado,
   meat under leaves). The likely next gains are the eater's text
   (`--mode image+text` on your own meals) or averaging 2-3 samples, not
