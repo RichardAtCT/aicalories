@@ -30,6 +30,16 @@ from .systems import SkipCase, System, build_system
 
 RESULTS_DIR = Path(__file__).parent / "results"
 
+# Errors that mean the account, not the case, failed: stop the run instead of
+# recording a failure for every remaining dish. Resuming re-runs them.
+_QUOTA_MARKERS = ("hit your", "usage limit", "rate limit", "rate_limit", "quota", "429",
+                  "overloaded", "credit balance")
+
+
+def _is_quota_error(text: str) -> bool:
+    t = text.lower()
+    return any(m in t for m in _QUOTA_MARKERS)
+
 
 def _git_commit() -> str | None:
     try:
@@ -109,10 +119,25 @@ async def run(system: System, dataset: str, mode: str, out: Path, limit: int | N
 
     sem = asyncio.Semaphore(concurrency)
     tasks = [asyncio.create_task(_run_case(system, c, root, mode, sem, timeout)) for c in todo]
+    aborted = None
     # Append each row as it lands so a crash or Ctrl-C keeps finished work.
     with results_path.open("a") as f:
         for i, fut in enumerate(asyncio.as_completed(tasks), 1):
             row = await fut
+            if row["status"] == "error" and _is_quota_error(row["error"]):
+                aborted = row["error"][:200]
+                for t in tasks:
+                    t.cancel()
+                # Keep cases that finished cleanly before the limit hit.
+                for r in await asyncio.gather(*tasks, return_exceptions=True):
+                    if isinstance(r, dict) and r["id"] not in done and not (
+                            r["status"] == "error" and _is_quota_error(r["error"])):
+                        done[r["id"]] = r
+                        f.write(json.dumps(r) + "\n")
+                if not quiet:
+                    print(f"Stopping: usage or rate limit ({aborted}). "
+                          f"Resume later with --out {out}", file=sys.stderr)
+                break
             done[row["id"]] = row
             f.write(json.dumps(row) + "\n")
             f.flush()
@@ -128,6 +153,9 @@ async def run(system: System, dataset: str, mode: str, out: Path, limit: int | N
     # Score only the cases in this selection, latest row per id.
     rows = [done[c.id] for c in cases if c.id in done]
     summary = score_rows(rows)
+    if aborted:
+        summary["aborted"] = aborted
+        summary["not_run"] = len(cases) - len(rows)
     (out / "summary.json").write_text(json.dumps(summary, indent=2))
     # Rewrite results without superseded rows (from --retry-errors).
     with results_path.open("w") as f:

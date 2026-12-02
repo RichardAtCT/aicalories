@@ -80,6 +80,9 @@ def format_summary(summary: dict, title: str = "") -> str:
         + (f"  latency p50 {summary['latency_s']['p50']}s p90 {summary['latency_s']['p90']}s"
            if "latency_s" in summary else "")
     )
+    if summary.get("aborted"):
+        lines.append(f"STOPPED EARLY on a usage/rate limit, {summary['not_run']} cases not run: "
+                     f"{summary['aborted']}")
     hdr = f"{'':10}{'MAE':>10}{'MAPE':>8}{'medAPE':>8}{'bias':>8}{'≤20%':>8}{'n':>5}"
     lines.append(hdr)
     for key, m in summary["nutrients"].items():

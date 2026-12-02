@@ -223,3 +223,23 @@ def test_native_prompt_variants():
         assert '"items"' in text and "weight_g" in text, name
     with pytest.raises(SystemExit):
         systems.build_system("native", prompt="nope")
+
+
+def test_run_stops_on_usage_limit_and_resumes(tmp_path):
+    class Limited(FlakySystem):
+        async def predict(self, case, root, mode):
+            self.calls.append(case.id)
+            if case.id == "c1":
+                raise RuntimeError("You've hit your 5-hour limit · resets 12:10pm")
+            await asyncio.sleep(0.05)
+            return Prediction(calories=500, protein_g=30, carbs_g=50, fat_g=20)
+
+    ds = tmp_path / "ds"
+    write_cases(ds, [_case(i, desc="meal") for i in range(6)])
+    out = tmp_path / "run"
+    s = asyncio.run(run(Limited(), str(ds), "text", out, quiet=True, concurrency=1))
+    assert s["aborted"] and s["failed"] == 0
+    assert s["ok"] == 1 and s["not_run"] == 5  # c0 done, c1 hit the limit, rest never ran
+    # The limit row isn't recorded, so a plain resume picks it up.
+    s = asyncio.run(run(FlakySystem(), str(ds), "text", out, quiet=True))
+    assert s["ok"] == 6 and "aborted" not in s
