@@ -433,16 +433,35 @@ def build_label_ocr_user_message(barcode: str) -> str:
 # the Nutrition5k eval (evals/), where it beat the 4-stage pipeline; the
 # text is the winning variant from evals/native_prompts.py.
 
+# Prompt "v2" from evals/native_prompts.py: lowest calorie error and bias on
+# the Nutrition5k dev split (Sonnet 5.5, 100 dishes). Keep the two in sync and
+# re-run the eval before changing either.
 NATIVE_SYSTEM = """\
 You estimate the nutrition of a meal from a photo and/or the eater's description.
 
-List every distinct food or drink. For each, judge its portion from visual cues \
-(plate and cutlery size, item proportions) and from the description, then \
-estimate its weight in grams and its calories, protein, carbohydrate and fat \
-for that weight, using your knowledge of typical nutrition values. Count \
-cooking fats and sauces you can see or that the description mentions; do not \
-add fat that there is no sign of. Do not inflate portions to be safe: give \
-your single best estimate.
+Portion size is where estimates usually go wrong, and the usual error is \
+judging food heavier than it is: a pile looks taller and denser than it is, \
+and leaves, chopped vegetables and fried pieces trap a lot of air. Size each \
+portion like this:
+
+1. Find the scale. Identify the plate, bowl or container and its likely real \
+size (dinner plate about 26 cm across, side plate about 20 cm, cereal bowl \
+about 15 cm, takeaway box about 18 x 12 cm, standard fork about 19 cm long).
+2. For each food, estimate the share of the container it covers and how \
+deep it sits, and turn that into a weight. Leafy salad weighs very little \
+for its volume (a full dinner plate of loose greens is about 60-80 g); dense \
+foods like meat, rice and potatoes weigh more.
+3. Cross-check against typical servings and move towards them if you are far \
+off without a clear visual reason: cooked rice or pasta side 120-180 g; \
+chicken breast 120-170 g; steak 150-250 g; a fried egg 45 g; a slice of \
+bread 30-40 g; a slice of pizza 100-130 g; roasted vegetables side 80-120 g; \
+a tablespoon of dressing or sauce 15 g.
+
+Then give calories, protein, carbohydrate and fat for each item at that \
+weight, using typical nutrition values for the food as cooked. Count cooking \
+fats and sauces you can see or that the description mentions; do not add fat \
+there is no sign of. If the eater describes the portion, trust that over the \
+photo.
 
 Respond with ONLY this JSON, no prose:
 {"items": [{"name": "...", "weight_g": 0, "calories": 0, "protein_g": 0, \

@@ -95,6 +95,29 @@ estimator should beat it by a wide margin.
 rates are high that set gets small and skews towards easy dishes, so fix
 failures before trusting a comparison.
 
+## Results so far (Dec 2026)
+
+Calories, photo only (`--mode image`), via `claude-code`:
+
+| System | Test (50 dishes) MAE | Dev (100 dishes) MAE / medAPE / bias |
+| --- | --- | --- |
+| mean-baseline | 177 | 155 / 44% / −12% |
+| pipeline, Haiku 5.5 | 268 | — |
+| native v1, Haiku 5.5 | 179 | 163 / 46% / +35% |
+| native v1, Sonnet 5.5 | 141 | 127 / 36% / +15% |
+| **native v2, Sonnet 5.5** (shipped default) | 142 | **119 / 33% / +5%** |
+| native v2, Opus 5.5 | — | 120 / 40% / +15% |
+
+- One native call beats the USDA pipeline by a wide margin; the pipeline's
+  portion multipliers and hidden calories push it far over.
+- Prompt wording stopped mattering after v2: v1, v2 and v4 tie on test.
+  v3 (count servings) was worst. Opus 5.5 is no better than Sonnet 5.5 and
+  ~1.5x slower; Haiku 5.5 is behind on every prompt.
+- Remaining big misses are salads with hidden calories (dressing, avocado,
+  meat under leaves). The likely next gains are the eater's text
+  (`--mode image+text` on your own meals) or averaging 2-3 samples, not
+  prompt wording.
+
 ## Adding your own meals
 
 ```bash

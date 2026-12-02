@@ -243,3 +243,10 @@ def test_run_stops_on_usage_limit_and_resumes(tmp_path):
     # The limit row isn't recorded, so a plain resume picks it up.
     s = asyncio.run(run(FlakySystem(), str(ds), "text", out, quiet=True))
     assert s["ok"] == 6 and "aborted" not in s
+
+
+def test_shipped_native_prompt_matches_eval_winner():
+    from calorie_estimator.prompts import NATIVE_SYSTEM
+    from evals.native_prompts import PROMPTS
+
+    assert NATIVE_SYSTEM == PROMPTS["v2"]

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-AI Calories is a Python library that estimates calories and macronutrients from food photos. It uses a 4-stage pipeline: Visual Analysis (LLM vision) → USDA Database Lookup → LLM Disambiguation → Deterministic Calculation. The key insight is using LLMs for perception/reasoning but the USDA database for actual nutrition values.
+AI Calories is a Python library that estimates calories and macronutrients from food photos. By default it makes one native vision call that returns per-item nutrition (`method="native"`, Sonnet 5.5, prompt `NATIVE_SYSTEM`), which scored best on the evals. The older 4-stage pipeline (`method="pipeline"` or `CALORIE_ESTIMATOR_METHOD=pipeline`) is still available: Visual Analysis (LLM vision) → USDA Database Lookup → LLM Disambiguation → Deterministic Calculation. The key insight is using LLMs for perception/reasoning but the USDA database for actual nutrition values.
 
 ## Setup
 

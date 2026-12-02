@@ -94,10 +94,11 @@ class CalorieEstimator:
         method: Literal["pipeline", "native"] | None = None,
     ):
         self.provider = provider
-        # "pipeline": the 4-stage USDA pipeline. "native": one vision call that
-        # estimates nutrition directly (see _estimate_native). Barcode and
+        # "native" (default): one vision call that estimates nutrition directly
+        # (see _estimate_native). "pipeline": the 4-stage USDA pipeline, which
+        # scored worse on the Nutrition5k eval (evals/README.md). Barcode and
         # label-OCR paths are the same for both.
-        self.method = method or os.environ.get("CALORIE_ESTIMATOR_METHOD", "pipeline")
+        self.method = method or os.environ.get("CALORIE_ESTIMATOR_METHOD", "native")
         if self.method not in ("pipeline", "native"):
             raise ValueError(f"Unknown estimation method: {self.method!r}")
         self.temperature = temperature
@@ -110,7 +111,7 @@ class CalorieEstimator:
         # Set defaults per provider
         if provider == "anthropic":
             self.model = model or os.environ.get(
-                "CALORIE_ESTIMATOR_MODEL", "claude-sonnet-5"
+                "CALORIE_ESTIMATOR_MODEL", "claude-sonnet-5-5"
             )
             self.api_key = api_key or os.environ.get("ANTHROPIC_API_KEY", "")
         elif provider == "openai":
@@ -130,7 +131,7 @@ class CalorieEstimator:
             )
         elif provider == "claude-code":
             self.model = model or os.environ.get(
-                "CALORIE_ESTIMATOR_MODEL", "claude-haiku-4-5"
+                "CALORIE_ESTIMATOR_MODEL", "claude-sonnet-5-5"
             )
             # OAuth is handled by the `claude` CLI subprocess the SDK spawns.
             self.api_key = ""
