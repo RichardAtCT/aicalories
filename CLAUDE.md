@@ -30,7 +30,7 @@ Tests live under `tests/` (pytest). Accuracy evals live in `evals/` (see `evals/
 
 ## Architecture
 
-- **estimator.py** — `CalorieEstimator` class orchestrating the 4-stage pipeline. Supports four providers (`claude-code` default via OAuth, `anthropic`, `openai`, `openai-codex`) and JSON parsing from LLM outputs.
+- **estimator.py** — `CalorieEstimator` class orchestrating the 4-stage pipeline. Supports three providers (`claude-code` default via OAuth, `anthropic`, `openai`) and JSON parsing from LLM outputs.
 - **models.py** — Pydantic v2 models: `FoodItem`, `VisualAnalysis`, `USDACandidate`, `FoodMatch`, `NutrientProfile` (supports arithmetic), `MealEstimate` (has `format_summary()`).
 - **prompts.py** — System/user prompts for Stage 1 (chain-of-thought visual analysis), Stage 3 (disambiguation against USDA candidates), and `TEXT_EXTRACTION_SYSTEM` for the text-only Stage 1. Also has `FALLBACK_SYSTEM` used by both single-pass fallbacks: image path when the USDA API is down (`_fallback_estimate`) and text path when Stage 2 returns no candidates (`_fallback_estimate_from_text`).
 - **usda.py** — Async `USDAClient` using `httpx`. Searches FDC v1 API, prefers Survey (FNDDS) data types. Falls back to bundled `common_foods.json`.

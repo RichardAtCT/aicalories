@@ -11,8 +11,7 @@ Usage:
     python run.py --image food.jpg --no-hidden       # exclude hidden calorie estimates
 
 Environment variables:
-    CODEX_ACCESS_TOKEN  Optional override for the default openai-codex provider.
-                        Otherwise reads Codex auth from ~/.hermes/auth.json.
+    Default provider is claude-code (uses your `claude` CLI login).
     ANTHROPIC_API_KEY   Required only for --provider anthropic.
     OPENAI_API_KEY      Required only for --provider openai.
     USDA_API_KEY        Optional. Free key from https://fdc.nal.usda.gov/api-key-signup
@@ -81,8 +80,8 @@ def parse_args() -> argparse.Namespace:
         help="One-line summary (overrides --json)",
     )
     parser.add_argument(
-        "--provider", choices=["anthropic", "openai", "openai-codex"], default="openai-codex",
-        help="LLM provider (default: openai-codex)",
+        "--provider", choices=["claude-code", "anthropic", "openai"], default="claude-code",
+        help="LLM provider (default: claude-code)",
     )
     parser.add_argument(
         "--base-url", metavar="URL", default=None,
@@ -150,12 +149,6 @@ async def main() -> None:
         sys.exit(1)
     if provider == "openai" and not os.environ.get("OPENAI_API_KEY"):
         print("Error: OPENAI_API_KEY environment variable is not set.", file=sys.stderr)
-        sys.exit(1)
-    if provider == "openai-codex" and not CalorieEstimator.codex_auth_available():
-        print(
-            "Error: openai-codex requires CODEX_ACCESS_TOKEN or providers.openai-codex.tokens.access_token in Hermes auth.json.",
-            file=sys.stderr,
-        )
         sys.exit(1)
 
     # ── Run estimator ──────────────────────────────────────────────────────────
