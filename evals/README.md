@@ -121,6 +121,14 @@ your Claude plan.
 - Neither a fitted calibration (`evals.calibrate`) nor the median of 3 samples
   (`--samples 3`) helped on data they weren't tuned on. The 3 samples rarely
   disagree (median spread 1.13x), so the error is systematic, not noise.
+- A description helps Sonnet (`--mode image+text --sim-desc`, ingredient names
+  without amounts): 300 dishes 94 -> 90 kcal, test 142 -> 117. Text alone is
+  far worse (225 on test, +63% bias). Haiku 5.5 doesn't catch up with text
+  (145 -> 153). Prompt v5 (give every named component a full portion) fixed
+  some big salads but inflated everything else: dev 104 -> 116, test 117 -> 142.
+- Error pattern that remains: big plates under, small plates over (the model
+  pulls guesses towards a typical meal). No prompt rule, calibration or
+  sampling fixed it without hurting the rest.
 - Remaining big misses are salads with hidden calories (dressing, avocado,
   meat under leaves). The likely next gains are the eater's text
   (`--mode image+text` on your own meals) or averaging 2-3 samples, not
