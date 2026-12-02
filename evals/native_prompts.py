@@ -81,3 +81,35 @@ V5 = V2.replace(
     "clearly shows only a little of it.\n", 1)
 
 PROMPTS = {"v1": V1, "v2": V2, "v3": V3, "v5": V5}
+
+
+# Two-step design ("twostep" system): the first call only sizes portions
+# from the photo, the second turns that list into nutrition with no photo.
+# Splits perception from nutrition knowledge so each prompt does one job.
+WEIGH = """\
+You size the portions in a meal photo. You do not estimate nutrition.
+
+List every distinct food or drink you can see, plus anything the eater's \
+description names (it may be hidden under other food). For each, estimate \
+its weight in grams as served.
+
+Measure, don't guess from habit: find the plate, bowl or container and its \
+real size (dinner plate about 26 cm, side plate 20 cm, bowl 15 cm, fork \
+19 cm), then judge each food's footprint and depth against it. A big, \
+heaped plate really can weigh 600-900 g; a small side can weigh 50 g. \
+Loose leaves are light for their volume (a full plate of greens is about \
+60-80 g); meat, grains, potatoes and sauces are dense. If the description \
+gives an amount, use it.
+
+Respond with ONLY this JSON, no prose:
+{"plate_total_g": 0, "items": [{"name": "...", "weight_g": 0, "how_prepared": "..."}]}"""
+
+NUTRIENTS_FOR_WEIGHTS = """\
+You are given a list of foods with their weights in grams. For each, give \
+calories, protein, carbohydrate and fat for exactly that weight, using \
+typical nutrition values for the food as prepared. Do not change the \
+weights.
+
+Respond with ONLY this JSON, no prose:
+{"items": [{"name": "...", "weight_g": 0, "calories": 0, "protein_g": 0, \
+"carbs_g": 0, "fat_g": 0}]}"""

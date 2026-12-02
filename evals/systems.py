@@ -174,6 +174,51 @@ class NativeSystem:
         return Prediction(**med, raw=raw)
 
 
+class TwoStepSystem(NativeSystem):
+    """Call 1 sizes portions from the photo; call 2 (text only) adds nutrition."""
+
+    name = "twostep"
+
+    def __init__(self, provider: str | None = None, model: str | None = None, **_ignored):
+        super().__init__(provider=provider, model=model, prompt="v2")
+        self.prompt_name = "weigh+nutrients"
+
+    async def predict(self, case: Case, root: Path, mode: Mode) -> Prediction:
+        import base64
+        import json as _json
+
+        from calorie_estimator.estimator import _detect_media_type, _parse_json
+
+        from .native_prompts import NUTRIENTS_FOR_WEIGHTS, WEIGH
+
+        image, description = case_inputs(case, root, mode)
+        user = (f"The eater says: {description}" if description
+                else "No description was given; use the photo alone.")
+        b64 = base64.b64encode(image).decode() if image else None
+        media = _detect_media_type(image) if image else None
+        sized = _parse_json(await self.estimator._call_llm(
+            system=WEIGH, user_text=user, image_b64=b64, media_type=media))
+        portions = [{"name": i.get("name"), "weight_g": i.get("weight_g"),
+                     "how_prepared": i.get("how_prepared", "")}
+                    for i in (sized.get("items") or [])]
+        if not portions:
+            return Prediction(0, 0, 0, 0, raw={"sized": sized})
+        text = await self.estimator._call_llm(
+            system=NUTRIENTS_FOR_WEIGHTS, user_text=_json.dumps({"items": portions}),
+            image_b64=None, media_type=None)
+        items = _parse_json(text).get("items") or []
+
+        def tot(key: str) -> float:
+            return float(sum(float(i.get(key) or 0) for i in items))
+
+        weight = float(sum(float(p.get("weight_g") or 0) for p in portions))
+        return Prediction(
+            calories=tot("calories"), protein_g=tot("protein_g"),
+            carbs_g=tot("carbs_g"), fat_g=tot("fat_g"),
+            raw={"items": items, "weight_g": weight, "plate_total_g": sized.get("plate_total_g")},
+        )
+
+
 class MeanBaselineSystem:
     """Predicts the same average meal for every case, without looking at it.
 
@@ -200,6 +245,7 @@ class MeanBaselineSystem:
 SYSTEMS: dict[str, type] = {
     "pipeline": PipelineSystem,
     "native": NativeSystem,
+    "twostep": TwoStepSystem,
     "mean-baseline": MeanBaselineSystem,
 }
 

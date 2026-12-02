@@ -326,3 +326,27 @@ def test_simulated_description():
         {"name": "olive oil", "grams": 8}]}})
     assert simulated_description(c) == "chicken, olive oil, rice"
     assert simulated_description(_case(2)) is None
+
+
+def test_twostep_system(tmp_path, monkeypatch):
+    import calorie_estimator
+
+    class FakeEstimator:
+        def __init__(self, **kw):
+            self.provider, self.model = "fake", None
+            self.calls = []
+
+        async def _call_llm(self, system, user_text, image_b64=None, media_type=None):
+            self.calls.append((system[:20], bool(image_b64)))
+            if "size the portions" in system:
+                return '{"plate_total_g": 300, "items": [{"name": "rice", "weight_g": 200}, {"name": "egg", "weight_g": 50}]}'
+            assert '"weight_g": 200' in user_text
+            return ('{"items": [{"name": "rice", "weight_g": 200, "calories": 260, "protein_g": 5, "carbs_g": 56, "fat_g": 1},'
+                    ' {"name": "egg", "weight_g": 50, "calories": 72, "protein_g": 6, "carbs_g": 0, "fat_g": 5}]}')
+
+    monkeypatch.setattr(calorie_estimator, "CalorieEstimator", FakeEstimator)
+    (tmp_path / "m.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 20)
+    s = systems.build_system("twostep")
+    p = asyncio.run(s.predict(_case(1, image="m.png"), tmp_path, "image"))
+    assert p.calories == 332 and p.raw["weight_g"] == 250
+    assert [img for _, img in s.estimator.calls] == [True, False]  # photo only in step 1
