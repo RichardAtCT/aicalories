@@ -63,11 +63,14 @@ class PipelineSystem:
     name = "pipeline"
 
     def __init__(self, provider: str | None = None, model: str | None = None,
-                 use_hidden: bool = True, bias_correction: bool = True, **kwargs):
+                 use_hidden: bool = True, bias_correction: bool = True,
+                 method: str | None = None, **kwargs):
         from calorie_estimator import CalorieEstimator
 
         opts = {k: v for k, v in kwargs.items() if v is not None}
         opts["apply_bias_correction"] = bias_correction
+        if method:
+            opts["method"] = method
         if provider:
             opts["provider"] = provider
         if model:
@@ -83,6 +86,7 @@ class PipelineSystem:
             "model": getattr(self.estimator, "model", None),
             "use_hidden": self.use_hidden,
             "bias_correction": self.bias_correction,
+            "method": getattr(self.estimator, "method", None),
         }
 
     async def predict(self, case: Case, root: Path, mode: Mode) -> Prediction:

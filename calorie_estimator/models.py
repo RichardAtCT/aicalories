@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-ItemSource = Literal["usda", "barcode", "label_ocr", "fallback"]
+ItemSource = Literal["usda", "barcode", "label_ocr", "fallback", "llm"]
 
 
 class ImageQuality(str, Enum):

@@ -144,6 +144,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--model")
     ap.add_argument("--no-hidden", action="store_true",
                     help="pipeline: score `total` instead of `total_with_hidden` (hidden calories off)")
+    ap.add_argument("--method", choices=["pipeline", "native"],
+                    help="pipeline system: CalorieEstimator method (default: its own default)")
     ap.add_argument("--prompt", default="v1", help="native: prompt variant from evals/native_prompts.py")
     ap.add_argument("--no-bias-correction", action="store_true",
                     help="pipeline: turn off the per-category portion multipliers")
@@ -162,7 +164,7 @@ def main(argv: list[str] | None = None) -> None:
     system = build_system(args.system, provider=args.provider, model=args.model,
                           use_hidden=not args.no_hidden,
                           bias_correction=not args.no_bias_correction,
-                          prompt=args.prompt)
+                          prompt=args.prompt, method=args.method)
     out = args.out
     if out is None:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")

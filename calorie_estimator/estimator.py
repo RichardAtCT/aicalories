@@ -44,10 +44,12 @@ from .openfoodfacts import OpenFoodFactsClient
 from .prompts import (
     FALLBACK_SYSTEM,
     LABEL_OCR_SYSTEM,
+    NATIVE_SYSTEM,
     STAGE_1_SYSTEM,
     STAGE_3_SYSTEM,
     TEXT_EXTRACTION_SYSTEM,
     build_label_ocr_user_message,
+    build_native_user_message,
     build_stage_1_user_message,
     build_stage_3_user_message,
     build_text_extraction_user_message,
@@ -89,8 +91,15 @@ class CalorieEstimator:
         include_confidence_ranges: bool = True,
         temperature: float = 0.1,
         bias_corrections: dict[FoodCategory, float] | None = None,
+        method: Literal["pipeline", "native"] | None = None,
     ):
         self.provider = provider
+        # "pipeline": the 4-stage USDA pipeline. "native": one vision call that
+        # estimates nutrition directly (see _estimate_native). Barcode and
+        # label-OCR paths are the same for both.
+        self.method = method or os.environ.get("CALORIE_ESTIMATOR_METHOD", "pipeline")
+        if self.method not in ("pipeline", "native"):
+            raise ValueError(f"Unknown estimation method: {self.method!r}")
         self.temperature = temperature
         self.apply_bias_correction = apply_bias_correction
         self.estimate_hidden_cals = estimate_hidden_cals
@@ -168,6 +177,9 @@ class CalorieEstimator:
         if stage_0_result is not None:
             return stage_0_result
 
+        if self.method == "native":
+            return await self._estimate_native(image_b64, media_type, description)
+
         # ── Stage 1: Visual Analysis ─────────────────────────
         logger.info("Stage 1: Visual analysis")
         analysis = await self._stage_1_analyse(image_b64, media_type, description)
@@ -220,6 +232,9 @@ class CalorieEstimator:
             MealEstimate with per-item breakdown and totals. Empty with a
             warning when the description is too vague or has no USDA matches.
         """
+        if self.method == "native":
+            return await self._estimate_native(None, None, description)
+
         logger.info("Stage 1 (text): extraction")
         analysis = await self._stage_1_extract_from_text(description)
 
@@ -246,6 +261,85 @@ class CalorieEstimator:
         logger.info("Stage 4: calculation")
         return self._stage_4_calculate(
             matches, items_with_candidates, analysis, description
+        )
+
+    async def _estimate_native(
+        self,
+        image_b64: str | None,
+        media_type: str | None,
+        description: str | None,
+    ) -> MealEstimate:
+        """Single-call estimate: the model sizes each portion and gives its
+        nutrition directly. No USDA lookup, bias multipliers or hidden-calorie
+        heuristics; the Nutrition5k eval showed those pushed totals up while
+        the model's own nutrition values were already about right.
+
+        Retries once on unparseable JSON (then raises EstimatorTransientError)
+        and once on an empty item list (then returns an empty estimate with a
+        warning, like the pipeline does).
+        """
+        user_text = build_native_user_message(description)
+        items_raw: list[dict] = []
+        for attempt in range(2):
+            text = await self._call_llm(
+                system=NATIVE_SYSTEM,
+                user_text=user_text if attempt == 0 else (
+                    user_text + "\n\nReply with the JSON object only."),
+                image_b64=image_b64,
+                media_type=media_type,
+            )
+            try:
+                data = _parse_json(text)
+            except (ValueError, json.JSONDecodeError):
+                logger.warning("Native estimate: unparseable reply (attempt %d)", attempt + 1)
+                if attempt == 1:
+                    raise EstimatorTransientError(
+                        "Native estimate failed to parse as JSON twice in a row")
+                continue
+            if isinstance(data, list):  # a bare item list is fine too
+                data = {"items": data}
+            items_raw = [i for i in (data.get("items") or []) if isinstance(i, dict)]
+            if items_raw:
+                break
+            logger.warning("Native estimate: no items (attempt %d)", attempt + 1)
+
+        if not items_raw:
+            return MealEstimate(warnings=[
+                "No food items detected in the image." if image_b64 else
+                "Couldn't pick out any food items from the description. "
+                "Try being more specific about what you ate."
+            ])
+
+        def num(item: dict, key: str) -> float:
+            try:
+                return max(0.0, float(item.get(key) or 0))
+            except (TypeError, ValueError):
+                return 0.0
+
+        items: list[ItemEstimate] = []
+        total = NutrientProfile()
+        for it in items_raw:
+            nutrients = NutrientProfile(
+                calories=round(num(it, "calories"), 1),
+                protein_g=round(num(it, "protein_g"), 1),
+                carbs_g=round(num(it, "carbs_g"), 1),
+                fat_g=round(num(it, "fat_g"), 1),
+            )
+            items.append(ItemEstimate(
+                name=str(it.get("name") or "food"),
+                weight_g=round(num(it, "weight_g"), 0),
+                nutrients=nutrients,
+                confidence=0.6,
+                source="llm",
+            ))
+            total = total + nutrients
+
+        return MealEstimate(
+            items=items,
+            total=total,
+            total_with_hidden=total,
+            overall_confidence=0.6,
+            warnings=[],
         )
 
     async def _stage_1_extract_from_text(self, description: str) -> VisualAnalysis:

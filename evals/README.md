@@ -55,6 +55,17 @@ python -m evals.report evals/results/<run-a> evals/results/<run-b>
 python -m evals.report evals/results/<run> --worst 10
 ```
 
+```bash
+# One-call designs. `native` uses a prompt variant from native_prompts.py;
+# `--method native` runs CalorieEstimator's built-in native method (the real
+# code path MacroAgent would use).
+python -m evals.run --system native --prompt v2 --provider claude-code --model claude-sonnet-5-5
+python -m evals.run --method native --provider claude-code --model claude-sonnet-5-5
+
+# Pipeline ablations
+python -m evals.run --no-bias-correction --no-hidden --label plain
+```
+
 Useful flags: `--limit N` (first N cases), `--concurrency 4`, `--mode image|text|image+text`,
 `--tag mixed`, `--out <dir>` to resume an interrupted run, `--retry-errors` to
 re-run only the failures when resuming.

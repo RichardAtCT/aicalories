@@ -425,3 +425,31 @@ def build_label_ocr_user_message(barcode: str) -> str:
         f"The product barcode is {barcode}. "
         "Return strict JSON as specified in the system prompt."
     )
+
+
+# ── Native (single-call) estimator ──────────────────────────
+# One vision call that sizes portions and estimates nutrition directly, with
+# no USDA lookup, bias multipliers or hidden-calorie heuristics. Chosen by
+# the Nutrition5k eval (evals/), where it beat the 4-stage pipeline; the
+# text is the winning variant from evals/native_prompts.py.
+
+NATIVE_SYSTEM = """\
+You estimate the nutrition of a meal from a photo and/or the eater's description.
+
+List every distinct food or drink. For each, judge its portion from visual cues \
+(plate and cutlery size, item proportions) and from the description, then \
+estimate its weight in grams and its calories, protein, carbohydrate and fat \
+for that weight, using your knowledge of typical nutrition values. Count \
+cooking fats and sauces you can see or that the description mentions; do not \
+add fat that there is no sign of. Do not inflate portions to be safe: give \
+your single best estimate.
+
+Respond with ONLY this JSON, no prose:
+{"items": [{"name": "...", "weight_g": 0, "calories": 0, "protein_g": 0, \
+"carbs_g": 0, "fat_g": 0}]}"""
+
+
+def build_native_user_message(description: str | None) -> str:
+    if description:
+        return f"The eater says: {description}"
+    return "No description was given; use the photo alone."
