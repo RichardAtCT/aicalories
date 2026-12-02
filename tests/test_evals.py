@@ -394,3 +394,51 @@ def test_reference_objects_in_description():
     assert "Known sizes" not in build_native_user_message("carbonara with cardamom tea")
     both = build_native_user_message("rice, coin for scale", "plate 27 cm")
     assert both.index("plate 27 cm") < both.index("coin is about")
+
+
+def test_fewshot_system(tmp_path, monkeypatch):
+    import sys
+    import types
+
+    import calorie_estimator
+
+    ex = tmp_path / "ex"
+    (ex / "images").mkdir(parents=True)
+    cases = []
+    for i, mass in enumerate([100, 200, 300, 400, 500, 600]):
+        (ex / "images" / f"e{i}.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 20)
+        c = _case(i, image=f"images/e{i}.png").model_copy(update={
+            "truth": Truth(calories=mass * 1.5, protein_g=10, carbs_g=10, fat_g=10, mass_g=mass),
+            "meta": {"ingredients": [{"name": "rice", "grams": mass}]}})
+        cases.append(c)
+    write_cases(ex, cases)
+
+    sent = []
+
+    class Msgs:
+        async def create(self, **kw):
+            sent.append(kw)
+            return types.SimpleNamespace(
+                content=[types.SimpleNamespace(type="text", text='{"items": [{"calories": 400, "weight_g": 250}]}')],
+                usage=types.SimpleNamespace(input_tokens=100, output_tokens=20,
+                                            cache_creation_input_tokens=0, cache_read_input_tokens=5000))
+
+    fake = types.ModuleType("anthropic")
+    fake.AsyncAnthropic = lambda **kw: types.SimpleNamespace(messages=Msgs())
+    monkeypatch.setitem(sys.modules, "anthropic", fake)
+    s = systems.build_system("fewshot", provider="anthropic", model="claude-sonnet-5-5",
+                             examples=str(ex), n_examples=3)
+    (tmp_path / "m.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 20)
+    p = asyncio.run(s.predict(_case(9, image="m.png"), tmp_path, "image"))
+    assert p.calories == 400 and p.raw["weight_g"] == 250
+    content = sent[0]["messages"][0]["content"]
+    texts = [b["text"] for b in content if b["type"] == "text"]
+    assert sum(b["type"] == "image" for b in content) == 4  # 3 examples + the meal
+    assert any("weighed 100 g" in t for t in texts) and any("weighed 600 g" in t for t in texts)
+    assert any("cache_control" in b for b in content)
+    assert s.estimator.usage["cache_read_tokens"] == 5000
+
+    from evals.run import _usage_cost
+    c = _usage_cost(s, None)
+    # 100 in + 0.1*5000 cached = 600 input-equivalent at $2/M, 20 out at $10/M
+    assert c["usd"] == round((600 * 2 + 20 * 10) / 1e6, 4)
