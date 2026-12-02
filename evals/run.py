@@ -1,0 +1,172 @@
+"""Run a system against an eval dataset and score it.
+
+    python -m evals.run --dataset nutrition5k --provider anthropic \
+        --model claude-sonnet-5 --limit 50 --label sonnet5-baseline
+
+Each run writes ``evals/results/<run-id>/``:
+  run.json        what was run (system config, dataset, mode, git commit)
+  results.jsonl   one row per case: truth, prediction, latency, error
+  summary.json    the scores
+
+Re-running with the same ``--out`` resumes: cases already scored are skipped,
+so an interrupted or rate-limited run can be picked up where it stopped.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import subprocess
+import sys
+import time
+import traceback
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .cases import Case, load_cases
+from .metrics import format_summary, score_rows
+from .systems import SkipCase, System, build_system
+
+RESULTS_DIR = Path(__file__).parent / "results"
+
+
+def _git_commit() -> str | None:
+    try:
+        return subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
+            cwd=Path(__file__).parent, check=True,
+        ).stdout.strip()
+    except Exception:
+        return None
+
+
+async def _run_case(system: System, case: Case, root: Path, mode: str,
+                    sem: asyncio.Semaphore, timeout: float) -> dict:
+    row = {"id": case.id, "source": case.source, "truth": case.truth.model_dump(), "tags": case.tags}
+    async with sem:
+        t0 = time.monotonic()
+        try:
+            pred = await asyncio.wait_for(system.predict(case, root, mode), timeout)
+        except SkipCase as exc:
+            row.update(status="skipped", reason=str(exc))
+            return row
+        except Exception as exc:
+            row.update(
+                status="error",
+                error=f"{type(exc).__name__}: {exc}",
+                trace=traceback.format_exc(limit=3),
+                latency_s=round(time.monotonic() - t0, 2),
+            )
+            return row
+    row.update(
+        status="ok",
+        latency_s=round(time.monotonic() - t0, 2),
+        prediction={
+            "calories": pred.calories, "protein_g": pred.protein_g,
+            "carbs_g": pred.carbs_g, "fat_g": pred.fat_g,
+        },
+        raw=pred.raw,
+    )
+    return row
+
+
+async def run(system: System, dataset: str, mode: str, out: Path, limit: int | None = None,
+              concurrency: int = 4, timeout: float = 180.0, include_unverified: bool = False,
+              tags: list[str] | None = None, retry_errors: bool = False, quiet: bool = False) -> dict:
+    root, cases = load_cases(dataset, include_unverified=include_unverified)
+    if tags:
+        cases = [c for c in cases if set(tags) & set(c.tags)]
+    if limit:
+        cases = cases[:limit]
+
+    out.mkdir(parents=True, exist_ok=True)
+    results_path = out / "results.jsonl"
+    done: dict[str, dict] = {}
+    if results_path.exists():
+        for line in results_path.read_text().splitlines():
+            if line.strip():
+                r = json.loads(line)
+                if retry_errors and r.get("status") == "error":
+                    continue
+                done[r["id"]] = r
+
+    meta = {
+        "dataset": str(dataset), "mode": mode, "limit": limit,
+        "include_unverified": include_unverified, "tags": tags,
+        "system": system.describe(), "git_commit": _git_commit(),
+        "started_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    (out / "run.json").write_text(json.dumps(meta, indent=2))
+
+    todo = [c for c in cases if c.id not in done]
+    if not quiet:
+        print(f"{len(cases)} cases, {len(done)} already done, {len(todo)} to run", file=sys.stderr)
+
+    sem = asyncio.Semaphore(concurrency)
+    tasks = [asyncio.create_task(_run_case(system, c, root, mode, sem, timeout)) for c in todo]
+    # Append each row as it lands so a crash or Ctrl-C keeps finished work.
+    with results_path.open("a") as f:
+        for i, fut in enumerate(asyncio.as_completed(tasks), 1):
+            row = await fut
+            done[row["id"]] = row
+            f.write(json.dumps(row) + "\n")
+            f.flush()
+            if not quiet:
+                msg = row["status"]
+                if row["status"] == "ok":
+                    msg = (f"{row['prediction']['calories']:.0f} kcal "
+                           f"(truth {row['truth']['calories']:.0f})")
+                elif row["status"] == "error":
+                    msg = row["error"][:120]
+                print(f"[{i}/{len(todo)}] {row['id']}: {msg}", file=sys.stderr)
+
+    # Score only the cases in this selection, latest row per id.
+    rows = [done[c.id] for c in cases if c.id in done]
+    summary = score_rows(rows)
+    (out / "summary.json").write_text(json.dumps(summary, indent=2))
+    # Rewrite results without superseded rows (from --retry-errors).
+    with results_path.open("w") as f:
+        for r in rows:
+            f.write(json.dumps(r) + "\n")
+    return summary
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--dataset", default="nutrition5k", help="dataset name under evals/datasets, or a path")
+    ap.add_argument("--system", default="pipeline")
+    ap.add_argument("--provider", help="calorie_estimator provider (anthropic, claude-code, openai, ...)")
+    ap.add_argument("--model")
+    ap.add_argument("--no-hidden", action="store_true", help="score `total` instead of `total_with_hidden`")
+    ap.add_argument("--mode", choices=["image", "text", "image+text"], default="image")
+    ap.add_argument("--limit", type=int)
+    ap.add_argument("--tag", action="append", dest="tags", help="only cases with this tag (repeatable)")
+    ap.add_argument("--include-unverified", action="store_true",
+                    help="also run own-meal cases not yet marked verified")
+    ap.add_argument("--concurrency", type=int, default=4)
+    ap.add_argument("--timeout", type=float, default=180.0, help="seconds per case")
+    ap.add_argument("--label", help="appended to the run id")
+    ap.add_argument("--out", type=Path, help="run directory (reuse one to resume)")
+    ap.add_argument("--retry-errors", action="store_true", help="when resuming, re-run failed cases")
+    args = ap.parse_args(argv)
+
+    system = build_system(args.system, provider=args.provider, model=args.model,
+                          use_hidden=not args.no_hidden)
+    out = args.out
+    if out is None:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        ds = Path(args.dataset).name
+        out = RESULTS_DIR / "-".join(x for x in [stamp, ds, args.mode.replace("+", "-"), args.label] if x)
+
+    summary = asyncio.run(run(
+        system, args.dataset, args.mode, out, limit=args.limit, concurrency=args.concurrency,
+        timeout=args.timeout, include_unverified=args.include_unverified, tags=args.tags,
+        retry_errors=args.retry_errors,
+    ))
+    print(format_summary(summary, title=f"{out.name}  {json.dumps(system.describe())}"))
+    print(f"\nResults in {out}")
+
+
+if __name__ == "__main__":
+    main()

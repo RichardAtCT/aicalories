@@ -26,7 +26,7 @@ estimator = CalorieEstimator()
 result = await estimator.estimate(image=image_bytes, description="optional text")
 ```
 
-Tests live under `tests/` (pytest). Code lives in the `calorie_estimator/` package; the root-level `prompts.py`/`estimator.py`/`models.py`/`usda.py`/`corrections.py` are unused duplicates from the initial commit — do not edit them.
+Tests live under `tests/` (pytest). Accuracy evals live in `evals/` (see `evals/README.md`): `python -m evals.import_nutrition5k` builds a 150-dish Nutrition5k sample, `python -m evals.run` scores a provider/model against it, `python -m evals.report` compares runs, and `python -m evals.add_meal` adds your own weighed meals. Run an eval before and after any model, prompt or pipeline change. Code lives in the `calorie_estimator/` package; the root-level `prompts.py`/`estimator.py`/`models.py`/`usda.py`/`corrections.py` are unused duplicates from the initial commit — do not edit them.
 
 ## Architecture
 

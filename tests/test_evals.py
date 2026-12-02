@@ -1,0 +1,170 @@
+"""Tests for the eval harness (no network, no LLM calls)."""
+
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+
+from evals import add_meal, systems
+from evals.cases import Case, Truth, load_cases, write_cases
+from evals.import_nutrition5k import parse_metadata, plausible, to_case
+from evals.metrics import score_rows
+from evals.run import run
+from evals.systems import Prediction, case_inputs, SkipCase
+
+
+def _case(i, kcal=500.0, image=None, desc=None, verified=True):
+    return Case(id=f"c{i}", source="t", image=image, description=desc, verified=verified,
+                truth=Truth(calories=kcal, protein_g=30, carbs_g=50, fat_g=20))
+
+
+def test_parse_metadata_and_filters():
+    line = ("dish_1,300.0,200.0,12.0,30.0,18.0,"
+            "ingr_1,brown rice,68.0,75.4,0.6,15.6,1.7,"
+            "ingr_2,chicken,100.0,165.0,3.6,0.0,31.0\n"
+            "not_a_dish,1,2,3,4,5\n")
+    [d] = parse_metadata(line)
+    assert d["dish_id"] == "dish_1"
+    assert d["calories"] == 300.0 and d["fat_g"] == 12.0 and d["carbs_g"] == 30.0 and d["protein_g"] == 18.0
+    assert [i["name"] for i in d["ingredients"]] == ["brown rice", "chicken"]
+    assert plausible(d)  # 4*18 + 4*30 + 9*12 = 300
+    assert not plausible({**d, "calories": 10.0})
+    assert not plausible({**d, "fat_g": 60.0})  # macros don't add up to the energy
+    c = to_case(d)
+    assert c.verified and c.image == "images/dish_1.png" and "mixed" in c.tags
+
+
+def test_load_cases_skips_unverified_and_rejects_duplicates(tmp_path):
+    write_cases(tmp_path, [_case(1), _case(2, verified=False)])
+    _, cases = load_cases(str(tmp_path))
+    assert [c.id for c in cases] == ["c1"]
+    _, cases = load_cases(str(tmp_path), include_unverified=True)
+    assert len(cases) == 2
+    (tmp_path / "cases.jsonl").write_text(_case(1).model_dump_json() + "\n" + _case(1).model_dump_json())
+    with pytest.raises(ValueError, match="duplicate"):
+        load_cases(str(tmp_path))
+
+
+def test_score_rows():
+    rows = [
+        {"id": "a", "status": "ok", "latency_s": 1.0,
+         "truth": {"calories": 500, "protein_g": 30, "carbs_g": 50, "fat_g": 2},
+         "prediction": {"calories": 600, "protein_g": 30, "carbs_g": 50, "fat_g": 4}},
+        {"id": "b", "status": "ok", "latency_s": 3.0,
+         "truth": {"calories": 400, "protein_g": 20, "carbs_g": 40, "fat_g": 10},
+         "prediction": {"calories": 360, "protein_g": 20, "carbs_g": 40, "fat_g": 10}},
+        {"id": "c", "status": "error"},
+    ]
+    s = score_rows(rows)
+    cal = s["nutrients"]["calories"]
+    assert (s["ok"], s["failed"]) == (2, 1)
+    assert cal["mae"] == 70.0
+    assert cal["mape"] == 15.0          # mean of 20% and 10%
+    assert cal["bias_pct"] == 5.0       # +20% and -10%
+    assert cal["within_20pct"] == 100.0
+    # 2 g fat truth is below the % threshold: counted in MAE only.
+    assert s["nutrients"]["fat"]["n_pct"] == 1 and s["nutrients"]["fat"]["mae"] == 1.0
+    assert s["latency_s"]["p50"] == 2.0
+
+
+def test_case_inputs_modes(tmp_path):
+    (tmp_path / "x.png").write_bytes(b"img")
+    c = _case(1, image="x.png", desc="salad")
+    assert case_inputs(c, tmp_path, "image") == (b"img", None)
+    assert case_inputs(c, tmp_path, "image+text") == (b"img", "salad")
+    with pytest.raises(SkipCase):
+        case_inputs(_case(2), tmp_path, "text")
+    with pytest.raises(SkipCase):
+        case_inputs(_case(3, desc="x"), tmp_path, "image")
+
+
+class FlakySystem:
+    name = "flaky"
+
+    def __init__(self, fail_ids=()):
+        self.fail_ids = set(fail_ids)
+        self.calls = []
+
+    def describe(self):
+        return {"system": self.name}
+
+    async def predict(self, case, root, mode):
+        self.calls.append(case.id)
+        if case.id in self.fail_ids:
+            raise RuntimeError("boom")
+        return Prediction(calories=case.truth.calories * 1.1, protein_g=30, carbs_g=50, fat_g=20)
+
+
+def test_run_writes_results_and_resumes(tmp_path):
+    ds = tmp_path / "ds"
+    write_cases(ds, [_case(i, desc="meal") for i in range(4)])
+    out = tmp_path / "run"
+
+    sys1 = FlakySystem(fail_ids={"c2"})
+    s = asyncio.run(run(sys1, str(ds), "text", out, quiet=True))
+    assert (s["ok"], s["failed"]) == (3, 1)
+    assert s["nutrients"]["calories"]["mape"] == pytest.approx(10.0)
+    assert json.loads((out / "run.json").read_text())["system"] == {"system": "flaky"}
+
+    # Resume: nothing re-runs, unless failed cases are retried.
+    sys2 = FlakySystem()
+    asyncio.run(run(sys2, str(ds), "text", out, quiet=True))
+    assert sys2.calls == []
+    s = asyncio.run(run(sys2, str(ds), "text", out, quiet=True, retry_errors=True))
+    assert sys2.calls == ["c2"] and s["ok"] == 4
+    lines = (out / "results.jsonl").read_text().splitlines()
+    assert len(lines) == 4  # superseded error row dropped
+
+
+def test_pipeline_system_uses_total_with_hidden(tmp_path, monkeypatch):
+    from calorie_estimator.models import MealEstimate, NutrientProfile
+
+    class FakeEstimator:
+        def __init__(self, **kw):
+            self.provider = kw.get("provider", "fake")
+            self.model = kw.get("model")
+            self.seen = None
+
+        async def estimate(self, image, description=None):
+            self.seen = ("image", image, description)
+            return MealEstimate(total=NutrientProfile(calories=400),
+                                total_with_hidden=NutrientProfile(calories=480, protein_g=25))
+
+        async def estimate_from_text(self, description):
+            self.seen = ("text", description)
+            return MealEstimate(total_with_hidden=NutrientProfile(calories=200))
+
+    import calorie_estimator
+    monkeypatch.setattr(calorie_estimator, "CalorieEstimator", FakeEstimator)
+    (tmp_path / "m.png").write_bytes(b"img")
+    sysm = systems.build_system("pipeline", provider="anthropic", model="m1")
+    assert sysm.describe()["model"] == "m1"
+    p = asyncio.run(sysm.predict(_case(1, image="m.png", desc="d"), tmp_path, "image+text"))
+    assert (p.calories, p.protein_g) == (480, 25)
+    assert sysm.estimator.seen == ("image", b"img", "d")
+    p = asyncio.run(sysm.predict(_case(2, desc="toast"), tmp_path, "text"))
+    assert p.calories == 200 and sysm.estimator.seen == ("text", "toast")
+    sysm = systems.build_system("pipeline", use_hidden=False)
+    p = asyncio.run(sysm.predict(_case(1, image="m.png"), tmp_path, "image"))
+    assert p.calories == 400
+
+
+def test_add_meal(tmp_path):
+    photo = tmp_path / "Lunch.JPG"
+    photo.write_bytes(b"jpg")
+    ds = tmp_path / "mine"
+    add_meal.main([str(photo), "--kcal", "640", "--protein", "42", "--carbs", "55", "--fat", "24",
+                   "--desc", "Shawarma plate!", "--id", "m1", "--dataset", str(ds)])
+    add_meal.main(["--kcal", "190", "--protein", "3", "--carbs", "22", "--fat", "10",
+                   "--desc", "flat white", "--dataset", str(ds), "--verified"])
+    _, cases = load_cases(str(ds), include_unverified=True)
+    by_id = {c.id: c for c in cases}
+    assert by_id["m1"].image == "images/m1.jpg" and not by_id["m1"].verified
+    assert (ds / "images" / "m1.jpg").read_bytes() == b"jpg"
+    assert sum(c.verified for c in cases) == 1
+    # Same id replaces rather than duplicates.
+    add_meal.main([str(photo), "--kcal", "600", "--protein", "40", "--carbs", "50", "--fat", "22",
+                   "--id", "m1", "--dataset", str(ds), "--verified"])
+    _, cases = load_cases(str(ds))
+    assert len(cases) == 2 and {c.id: c for c in cases}["m1"].truth.calories == 600

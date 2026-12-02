@@ -1,0 +1,117 @@
+# Estimator evals
+
+Measures how close the estimator's meal totals are to what was actually eaten,
+so model, prompt and pipeline changes can be judged on numbers instead of
+impressions.
+
+```
+evals/
+  cases.py              case format (cases.jsonl, one meal per line)
+  systems.py            systems under test: "pipeline" (calorie_estimator), "mean-baseline"
+  run.py                run a system over a dataset, write results + scores
+  report.py             show one run, compare runs, list worst misses
+  metrics.py            scoring
+  import_nutrition5k.py build the Nutrition5k sample
+  add_meal.py           add one of your own meals
+  datasets/
+    nutrition5k/manifest.json      committed: the 150 sampled dish ids
+    my_meals/cases.example.jsonl   committed: format reference
+  results/              run output (git-ignored)
+```
+
+Everything under `datasets/*/images/`, `datasets/*/cases.jsonl` and `results/`
+is git-ignored: this repo is public, Nutrition5k photos aren't ours to
+redistribute, and your own meal photos are personal. Keep your `my_meals`
+folder backed up somewhere else.
+
+## Setup
+
+```bash
+pip install -e .                       # from the repo root
+python -m evals.import_nutrition5k     # ~60 MB of photos, a few seconds
+```
+
+The importer reuses `datasets/nutrition5k/manifest.json`, so every clone scores
+the same 150 dishes. `--resample --n 300 --seed 11` draws a different sample
+(and rewrites the manifest).
+
+## Running
+
+```bash
+# Floor to beat: predicts the same average meal every time. No API calls.
+python -m evals.run --system mean-baseline --label baseline
+
+# The current pipeline. Provider/model are passed to CalorieEstimator;
+# leave them off to use its defaults (claude-code via your OAuth login).
+python -m evals.run --provider anthropic --model claude-sonnet-5 --label sonnet5
+python -m evals.run --provider claude-code --model claude-haiku-4-5 --limit 20 --label haiku-smoke
+
+# Compare runs on the cases they all completed
+python -m evals.report evals/results/<run-a> evals/results/<run-b>
+python -m evals.report evals/results/<run> --worst 10
+```
+
+Useful flags: `--limit N` (first N cases), `--concurrency 4`, `--mode image|text|image+text`,
+`--tag mixed`, `--out <dir>` to resume an interrupted run, `--retry-errors` to
+re-run only the failures when resuming.
+
+Each pipeline case makes several LLM calls (vision, then USDA disambiguation)
+plus USDA API calls, so start with `--limit 20` and check the cost on your
+provider's console before running the full 150.
+
+## What the scores mean
+
+Scored on `total_with_hidden` (what MacroAgent logs) unless `--no-hidden`.
+
+| Column | Meaning |
+| --- | --- |
+| MAE | Mean absolute error, kcal or grams |
+| MAPE | Mean absolute % error. Only cases with at least 50 kcal / 5 g of that nutrient count, so tiny values don't dominate |
+| medAPE | Median absolute % error: the typical miss, less swayed by a few disasters |
+| bias | Mean signed % error. Negative = under-estimates on average |
+| ≤20% | Share of cases within 20% of the truth |
+
+Mean baseline on the 150-dish sample, for reference: calories MAE 151 kcal,
+median error 39%, 31% of cases within 20%. A useful estimator should beat that
+by a wide margin.
+
+## Adding your own meals
+
+```bash
+python -m evals.add_meal ~/Downloads/lunch.jpg \
+  --kcal 640 --protein 42 --carbs 55 --fat 24 --mass 480 \
+  --desc "chicken shawarma plate, half the fries" \
+  --tag home --tag regional --notes "weighed, oil from recipe"
+```
+
+New meals are **unverified** until you re-run the command with the same `--id`
+and `--verified`, or set `"verified": true` in `datasets/my_meals/cases.jsonl`.
+Runs skip unverified meals unless given `--include-unverified`. A photo is
+optional; text-only meals run with `--mode text`.
+
+```bash
+python -m evals.run --dataset my_meals --mode image+text --label mine
+```
+
+`--desc` matters: it is what you'd actually type to the bot, and it's the
+estimator's biggest accuracy lever, so run your meals both as `image` and
+`image+text` to see how much it helps.
+
+## Adding a system
+
+To test another design (for example one native-vision call with structured
+output, no USDA stage), add a class to `systems.py` with `name`, `describe()`
+and `async predict(case, root, mode) -> Prediction`, register it in `SYSTEMS`,
+then `python -m evals.run --system <name>`. Use `case_inputs()` so every system
+sees the same inputs for a mode.
+
+## Nutrition5k caveats
+
+- US cafeteria food, shot from a fixed overhead camera on a scale: easier
+  framing than a phone photo, and no regional dishes.
+- No user text, so it tests the photo-only path. Ingredient names are kept in
+  each case's `meta` for debugging, never shown to the system.
+- Sanity filters drop implausible rows (under 50 kcal, odd energy density,
+  macros that don't add up to the stated calories): 3,569 of 5,006 dishes pass.
+- Source: [google-research-datasets/Nutrition5k](https://github.com/google-research-datasets/Nutrition5k).
+  Check its licence before using the photos for anything beyond private evaluation.

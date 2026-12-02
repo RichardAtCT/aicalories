@@ -1,0 +1,4 @@
+// Format reference for cases.jsonl (one JSON object per line; lines starting // are ignored).
+// Easiest way to add meals: python -m evals.add_meal photo.jpg --kcal ... --protein ... --carbs ... --fat ...
+{"id": "2026-12-02-chicken-shawarma-plate", "source": "my_meals", "image": "images/2026-12-02-chicken-shawarma-plate.jpg", "description": "chicken shawarma plate, half the fries", "truth": {"calories": 640, "protein_g": 42, "carbs_g": 55, "fat_g": 24, "mass_g": 480}, "verified": true, "tags": ["home", "regional"], "notes": "weighed components, oil from recipe"}
+{"id": "2026-12-02-oat-flat-white", "source": "my_meals", "image": null, "description": "large oat flat white", "truth": {"calories": 190, "protein_g": 3, "carbs_g": 22, "fat_g": 10}, "verified": false, "tags": ["drink", "text-only"], "notes": "cafe's published nutrition, not yet checked"}
