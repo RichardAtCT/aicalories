@@ -168,3 +168,49 @@ def test_add_meal(tmp_path):
                    "--id", "m1", "--dataset", str(ds), "--verified"])
     _, cases = load_cases(str(ds))
     assert len(cases) == 2 and {c.id: c for c in cases}["m1"].truth.calories == 600
+
+
+def test_native_system_sums_items(tmp_path, monkeypatch):
+    import calorie_estimator
+
+    class FakeEstimator:
+        def __init__(self, **kw):
+            self.provider, self.model = kw.get("provider", "fake"), kw.get("model")
+
+        async def _call_llm(self, system, user_text, image_b64=None, media_type=None):
+            assert "Respond with ONLY this JSON" in system
+            assert image_b64 and media_type == "image/png"
+            return ('{"items": [{"name": "rice", "calories": 200, "protein_g": 4, "carbs_g": 44, "fat_g": 0.5},'
+                    ' {"name": "chicken", "calories": 165, "protein_g": 31, "carbs_g": null, "fat_g": 3.6}]}')
+
+    monkeypatch.setattr(calorie_estimator, "CalorieEstimator", FakeEstimator)
+    (tmp_path / "m.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 20)
+    s = systems.build_system("native", provider="anthropic", model="m")
+    p = asyncio.run(s.predict(_case(1, image="m.png"), tmp_path, "image"))
+    assert (p.calories, p.protein_g, p.carbs_g, p.fat_g) == (365, 35, 44, 4.1)
+
+
+def test_pipeline_bias_correction_flag(monkeypatch):
+    import calorie_estimator
+
+    class FakeEstimator:
+        def __init__(self, **kw):
+            self.kw = kw
+            self.provider, self.model = "fake", None
+            self.apply_bias_correction = kw.get("apply_bias_correction", True)
+
+    monkeypatch.setattr(calorie_estimator, "CalorieEstimator", FakeEstimator)
+    s = systems.build_system("pipeline", bias_correction=False)
+    assert s.estimator.kw["apply_bias_correction"] is False
+    assert s.describe()["bias_correction"] is False
+
+
+def test_empty_estimates_are_counted(tmp_path):
+    class Zero(FlakySystem):
+        async def predict(self, case, root, mode):
+            return Prediction(calories=0, protein_g=0, carbs_g=0, fat_g=0)
+
+    ds = tmp_path / "ds"
+    write_cases(ds, [_case(1, desc="x")])
+    s = asyncio.run(run(Zero(), str(ds), "text", tmp_path / "r", quiet=True))
+    assert s["ok"] == 1 and s["empty"] == 1

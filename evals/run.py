@@ -68,6 +68,10 @@ async def _run_case(system: System, case: Case, root: Path, mode: str,
         },
         raw=pred.raw,
     )
+    if pred.calories <= 0:
+        # Still scored (a user would have logged 0), but counted so a run
+        # full of "no food detected" answers is visible in the summary.
+        row["empty"] = True
     return row
 
 
@@ -138,7 +142,10 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--system", default="pipeline")
     ap.add_argument("--provider", help="calorie_estimator provider (anthropic, claude-code, openai, ...)")
     ap.add_argument("--model")
-    ap.add_argument("--no-hidden", action="store_true", help="score `total` instead of `total_with_hidden`")
+    ap.add_argument("--no-hidden", action="store_true",
+                    help="pipeline: score `total` instead of `total_with_hidden` (hidden calories off)")
+    ap.add_argument("--no-bias-correction", action="store_true",
+                    help="pipeline: turn off the per-category portion multipliers")
     ap.add_argument("--mode", choices=["image", "text", "image+text"], default="image")
     ap.add_argument("--limit", type=int)
     ap.add_argument("--tag", action="append", dest="tags", help="only cases with this tag (repeatable)")
@@ -152,7 +159,8 @@ def main(argv: list[str] | None = None) -> None:
     args = ap.parse_args(argv)
 
     system = build_system(args.system, provider=args.provider, model=args.model,
-                          use_hidden=not args.no_hidden)
+                          use_hidden=not args.no_hidden,
+                          bias_correction=not args.no_bias_correction)
     out = args.out
     if out is None:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")

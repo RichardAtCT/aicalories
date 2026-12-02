@@ -37,6 +37,7 @@ def score_rows(rows: list[dict]) -> dict:
         "ok": len(ok),
         "failed": sum(1 for r in rows if r.get("status") == "error"),
         "skipped": sum(1 for r in rows if r.get("status") == "skipped"),
+        "empty": sum(1 for r in ok if r.get("empty")),
         "nutrients": {},
     }
     lat = [r["latency_s"] for r in ok if r.get("latency_s") is not None]
@@ -75,7 +76,7 @@ def format_summary(summary: dict, title: str = "") -> str:
         lines.append(title)
     lines.append(
         f"cases {summary['cases']}  ok {summary['ok']}  failed {summary['failed']}  "
-        f"skipped {summary['skipped']}"
+        f"skipped {summary['skipped']}  empty(0 kcal) {summary.get('empty', 0)}"
         + (f"  latency p50 {summary['latency_s']['p50']}s p90 {summary['latency_s']['p90']}s"
            if "latency_s" in summary else "")
     )

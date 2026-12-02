@@ -63,16 +63,18 @@ class PipelineSystem:
     name = "pipeline"
 
     def __init__(self, provider: str | None = None, model: str | None = None,
-                 use_hidden: bool = True, **kwargs):
+                 use_hidden: bool = True, bias_correction: bool = True, **kwargs):
         from calorie_estimator import CalorieEstimator
 
         opts = {k: v for k, v in kwargs.items() if v is not None}
+        opts["apply_bias_correction"] = bias_correction
         if provider:
             opts["provider"] = provider
         if model:
             opts["model"] = model
         self.estimator = CalorieEstimator(**opts)
         self.use_hidden = use_hidden
+        self.bias_correction = bias_correction
 
     def describe(self) -> dict:
         return {
@@ -80,6 +82,7 @@ class PipelineSystem:
             "provider": self.estimator.provider,
             "model": getattr(self.estimator, "model", None),
             "use_hidden": self.use_hidden,
+            "bias_correction": self.bias_correction,
         }
 
     async def predict(self, case: Case, root: Path, mode: Mode) -> Prediction:
@@ -100,6 +103,70 @@ class PipelineSystem:
                 "confidence": est.overall_confidence,
                 "warnings": est.warnings,
             },
+        )
+
+
+NATIVE_SYSTEM = """\
+You estimate the nutrition of a meal from a photo and/or the eater's description.
+
+List every distinct food or drink. For each, judge its portion from visual cues \
+(plate and cutlery size, item proportions) and from the description, then \
+estimate its weight in grams and its calories, protein, carbohydrate and fat \
+for that weight, using your knowledge of typical nutrition values. Count \
+cooking fats and sauces you can see or that the description mentions; do not \
+add fat that there is no sign of. Do not inflate portions to be safe: give \
+your single best estimate.
+
+Respond with ONLY this JSON, no prose:
+{"items": [{"name": "...", "weight_g": 0, "calories": 0, "protein_g": 0, \
+"carbs_g": 0, "fat_g": 0}]}"""
+
+
+class NativeSystem:
+    """One model call that reads the photo and estimates totals directly.
+
+    No USDA lookup, no bias correction, no hidden-calorie heuristics: the
+    "simpler design" to compare against the 4-stage pipeline. Reuses
+    CalorieEstimator only for its provider plumbing (``_call_llm``).
+    """
+
+    name = "native"
+
+    def __init__(self, provider: str | None = None, model: str | None = None, **_ignored):
+        from calorie_estimator import CalorieEstimator
+
+        opts = {}
+        if provider:
+            opts["provider"] = provider
+        if model:
+            opts["model"] = model
+        self.estimator = CalorieEstimator(**opts)
+
+    def describe(self) -> dict:
+        return {"system": self.name, "provider": self.estimator.provider,
+                "model": getattr(self.estimator, "model", None)}
+
+    async def predict(self, case: Case, root: Path, mode: Mode) -> Prediction:
+        import base64
+
+        from calorie_estimator.estimator import _detect_media_type, _parse_json
+
+        image, description = case_inputs(case, root, mode)
+        user = (f"The eater says: {description}" if description
+                else "No description was given; use the photo alone.")
+        b64 = base64.b64encode(image).decode() if image else None
+        media = _detect_media_type(image) if image else None
+        text = await self.estimator._call_llm(
+            system=NATIVE_SYSTEM, user_text=user, image_b64=b64, media_type=media)
+        items = _parse_json(text).get("items") or []
+
+        def tot(key: str) -> float:
+            return float(sum(float(i.get(key) or 0) for i in items))
+
+        return Prediction(
+            calories=tot("calories"), protein_g=tot("protein_g"),
+            carbs_g=tot("carbs_g"), fat_g=tot("fat_g"),
+            raw={"items": items},
         )
 
 
@@ -128,6 +195,7 @@ class MeanBaselineSystem:
 
 SYSTEMS: dict[str, type] = {
     "pipeline": PipelineSystem,
+    "native": NativeSystem,
     "mean-baseline": MeanBaselineSystem,
 }
 

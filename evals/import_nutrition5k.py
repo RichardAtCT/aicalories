@@ -15,6 +15,11 @@ The dataset's images are not committed to this repo. The importer writes:
 
 If manifest.json exists it is reused, so a fresh clone imports the same
 dishes. Pass --resample to draw a new sample.
+
+For tuning (prompts, calibration), build a separate dev set that never
+overlaps the test sample and tune only on that:
+
+    python -m evals.import_nutrition5k --name nutrition5k-dev --n 100 --seed 21
 """
 
 from __future__ import annotations
@@ -108,8 +113,14 @@ async def _fetch_image(client: httpx.AsyncClient, dish: str, dest, sem) -> bool:
     return True
 
 
-async def main_async(n: int, seed: int, resample: bool) -> None:
-    root = dataset_dir("nutrition5k")
+async def main_async(n: int, seed: int, resample: bool, name: str = "nutrition5k") -> None:
+    root = dataset_dir(name)
+    # A second set (e.g. "nutrition5k-dev") for tuning prompts or calibration
+    # never overlaps the committed test sample, so tuning can't see test labels.
+    test_manifest = dataset_dir("nutrition5k") / "manifest.json"
+    exclude: set[str] = set()
+    if name != "nutrition5k" and test_manifest.exists():
+        exclude = set(json.loads(test_manifest.read_text())["dish_ids"])
     (root / "images").mkdir(parents=True, exist_ok=True)
     manifest_path = root / "manifest.json"
 
@@ -127,7 +138,7 @@ async def main_async(n: int, seed: int, resample: bool) -> None:
             wanted = [i for i in manifest["dish_ids"] if i in dishes]
             print(f"Using manifest.json ({len(wanted)} dishes)", file=sys.stderr)
         else:
-            pool = sorted(d for d, v in dishes.items() if plausible(v))
+            pool = sorted(d for d, v in dishes.items() if plausible(v) and d not in exclude)
             random.Random(seed).shuffle(pool)
             wanted, manifest = None, None
             print(f"{len(pool)} of {len(dishes)} dishes pass the sanity filters", file=sys.stderr)
@@ -173,8 +184,10 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--n", type=int, default=150, help="dishes to sample (ignored when reusing manifest)")
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--resample", action="store_true", help="ignore manifest.json and draw a new sample")
+    ap.add_argument("--name", default="nutrition5k",
+                    help="dataset folder; any name other than nutrition5k excludes the test sample's dishes")
     args = ap.parse_args(argv)
-    asyncio.run(main_async(args.n, args.seed, args.resample))
+    asyncio.run(main_async(args.n, args.seed, args.resample, args.name))
 
 
 if __name__ == "__main__":
