@@ -137,6 +137,7 @@ class CalorieEstimator:
         media_type: str | None = None,
         barcode_hint: str | None = None,
         context_images: list[bytes] | None = None,
+        depth_volume_ml: float | None = None,
     ) -> MealEstimate:
         """Run the full estimation pipeline.
 
@@ -157,6 +158,9 @@ class CalorieEstimator:
                 name, ingredients, stated portion) and any calories or macros
                 it states are preferred over the model's own figures. Always estimated with the native single call,
                 whatever ``method`` is set to.
+            depth_volume_ml: Food volume measured by a depth sensor (phone
+                LiDAR), if available. Native method only: the model's portion
+                weights are pulled part-way towards the weight this implies.
 
         Returns:
             MealEstimate with per-item breakdown and totals.
@@ -181,11 +185,13 @@ class CalorieEstimator:
                 (base64.standard_b64encode(b).decode("utf-8"), _detect_media_type(b))
                 for b in context_images
             ]
-            return await self._estimate_native(
+            est = await self._estimate_native(
                 image_b64, media_type, description, context_images=extra)
+            return apply_depth_volume(est, depth_volume_ml) if depth_volume_ml else est
 
         if self.method == "native":
-            return await self._estimate_native(image_b64, media_type, description)
+            est = await self._estimate_native(image_b64, media_type, description)
+            return apply_depth_volume(est, depth_volume_ml) if depth_volume_ml else est
 
         # ── Stage 1: Visual Analysis ─────────────────────────
         logger.info("Stage 1: Visual analysis")
@@ -1263,6 +1269,29 @@ def _as_images(images_or_b64, media_type: str | None) -> list[tuple[str, str]]:
     if isinstance(images_or_b64, list):
         return images_or_b64
     return _image_list(images_or_b64, media_type)
+
+
+# Depth blend, fitted on 300 Nutrition5k dishes (evals.depth_blend): food is
+# about 1.3 ml per gram, and the best weight is model^0.55 * depth^0.45. On
+# held-out test dishes this cut calorie MAE from 117 to 91 kcal.
+DEPTH_ML_PER_G = 1.30
+DEPTH_WEIGHT = 0.45
+
+
+def apply_depth_volume(est: MealEstimate, volume_ml: float) -> MealEstimate:
+    """Scale an estimate towards the weight implied by a measured food volume."""
+    w = sum(i.weight_g for i in est.items)
+    if w <= 0 or volume_ml <= 0:
+        return est
+    f = (volume_ml / DEPTH_ML_PER_G / w) ** DEPTH_WEIGHT
+    items = [i.model_copy(update={"weight_g": round(i.weight_g * f, 0),
+                                  "nutrients": i.nutrients.scale(f)}) for i in est.items]
+    return est.model_copy(update={
+        "items": items, "total": est.total.scale(f),
+        "total_with_hidden": est.total_with_hidden.scale(f),
+        "warnings": est.warnings + [f"Portions adjusted x{f:.2f} using the depth-measured volume "
+                                    f"({volume_ml:.0f} ml)."],
+    })
 
 
 def _detect_media_type(image_bytes: bytes) -> str:

@@ -50,11 +50,16 @@ def _usage_cost(system: System, prior: dict | None) -> dict | None:
     if not usage or not usage.get("calls"):
         return prior
     tot = dict(prior or {"calls": 0, "input_tokens": 0, "output_tokens": 0, "usd": 0.0})
-    for k in ("calls", "input_tokens", "output_tokens"):
-        tot[k] = tot.get(k, 0) + usage[k]
+    keys = ("calls", "input_tokens", "output_tokens", "cache_write_tokens", "cache_read_tokens")
+    for k in keys:
+        if usage.get(k) or k in tot:
+            tot[k] = tot.get(k, 0) + usage.get(k, 0)
     price = PRICES.get(getattr(est, "model", "") or "")
     if price:
-        tot["usd"] = round(tot.get("usd", 0.0) + (usage["input_tokens"] * price[0]
+        # Prompt caching: writes cost 1.25x input, reads 0.1x.
+        inp = (usage["input_tokens"] + 1.25 * usage.get("cache_write_tokens", 0)
+               + 0.1 * usage.get("cache_read_tokens", 0))
+        tot["usd"] = round(tot.get("usd", 0.0) + (inp * price[0]
                                                   + usage["output_tokens"] * price[1]) / 1e6, 4)
     else:
         tot["usd"] = None
@@ -230,6 +235,11 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--scale-hint",
                     help="known sizes passed with every photo, e.g. 'dinner plate 27 cm across'. "
                          "A case's meta.scale_hint overrides it")
+    ap.add_argument("--examples", default="nutrition5k-cal",
+                    help="fewshot: dataset the worked examples come from")
+    ap.add_argument("--n-examples", type=int, default=4, help="fewshot: number of worked examples")
+    ap.add_argument("--depth-hint", action="store_true",
+                    help="native: pass the depth-sensor food volume (python -m evals.depth first)")
     ap.add_argument("--samples", type=int, default=1,
                     help="native: independent calls per case, median taken")
     ap.add_argument("--no-bias-correction", action="store_true",
@@ -252,7 +262,9 @@ def main(argv: list[str] | None = None) -> None:
                           use_hidden=not args.no_hidden,
                           bias_correction=not args.no_bias_correction,
                           prompt=args.prompt, method=args.method,
-                          samples=args.samples, scale_hint=args.scale_hint)
+                          samples=args.samples, scale_hint=args.scale_hint,
+                          examples=args.examples, n_examples=args.n_examples,
+                          depth_hint=args.depth_hint)
     out = args.out
     if out is None:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")

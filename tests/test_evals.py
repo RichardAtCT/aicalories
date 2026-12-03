@@ -394,3 +394,108 @@ def test_reference_objects_in_description():
     assert "Known sizes" not in build_native_user_message("carbonara with cardamom tea")
     both = build_native_user_message("rice, coin for scale", "plate 27 cm")
     assert both.index("plate 27 cm") < both.index("coin is about")
+
+
+def test_fewshot_system(tmp_path, monkeypatch):
+    import sys
+    import types
+
+    import calorie_estimator
+
+    ex = tmp_path / "ex"
+    (ex / "images").mkdir(parents=True)
+    cases = []
+    for i, mass in enumerate([100, 200, 300, 400, 500, 600]):
+        (ex / "images" / f"e{i}.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 20)
+        c = _case(i, image=f"images/e{i}.png").model_copy(update={
+            "truth": Truth(calories=mass * 1.5, protein_g=10, carbs_g=10, fat_g=10, mass_g=mass),
+            "meta": {"ingredients": [{"name": "rice", "grams": mass}]}})
+        cases.append(c)
+    write_cases(ex, cases)
+
+    sent = []
+
+    class Msgs:
+        async def create(self, **kw):
+            sent.append(kw)
+            return types.SimpleNamespace(
+                content=[types.SimpleNamespace(type="text", text='{"items": [{"calories": 400, "weight_g": 250}]}')],
+                usage=types.SimpleNamespace(input_tokens=100, output_tokens=20,
+                                            cache_creation_input_tokens=0, cache_read_input_tokens=5000))
+
+    fake = types.ModuleType("anthropic")
+    fake.AsyncAnthropic = lambda **kw: types.SimpleNamespace(messages=Msgs())
+    monkeypatch.setitem(sys.modules, "anthropic", fake)
+    s = systems.build_system("fewshot", provider="anthropic", model="claude-sonnet-5-5",
+                             examples=str(ex), n_examples=3)
+    (tmp_path / "m.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 20)
+    p = asyncio.run(s.predict(_case(9, image="m.png"), tmp_path, "image"))
+    assert p.calories == 400 and p.raw["weight_g"] == 250
+    content = sent[0]["messages"][0]["content"]
+    texts = [b["text"] for b in content if b["type"] == "text"]
+    assert sum(b["type"] == "image" for b in content) == 4  # 3 examples + the meal
+    assert any("weighed 100 g" in t for t in texts) and any("weighed 500 g" in t for t in texts)
+    assert any("cache_control" in b for b in content)
+    assert s.estimator.usage["cache_read_tokens"] == 5000
+
+    from evals.run import _usage_cost
+    c = _usage_cost(s, None)
+    # 100 in + 0.1*5000 cached = 600 input-equivalent at $2/M, 20 out at $10/M
+    assert c["usd"] == round((600 * 2 + 20 * 10) / 1e6, 4)
+
+
+def test_depth_features_on_synthetic_plate():
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("scipy")
+    import io
+
+    from PIL import Image
+
+    from evals.depth import depth_features, depth_hint_text
+
+    a = np.full((480, 640), 4100, dtype=np.uint16)          # table at 41 cm (0.1 mm units)
+    a[60:420, 140:500] = 3500                                # plate floor 6 cm above it
+    a[200:280, 280:360] = 3200                               # 3 cm tall block of food, 80x80 px
+    buf = io.BytesIO()
+    Image.fromarray(a).save(buf, format="PNG")
+    f = depth_features(buf.getvalue())
+    # 80 px at 35 cm with fx 616 is ~4.5 cm, so ~20 cm2 and ~60 ml.
+    assert 15 < f["area_cm2"] < 26 and 45 < f["volume_ml"] < 80 and f["height_cm"] == 3.0
+    assert "ml" in depth_hint_text(f)
+
+
+def test_native_depth_hint(tmp_path, monkeypatch):
+    import calorie_estimator
+
+    seen = []
+
+    class FakeEstimator:
+        def __init__(self, **kw):
+            self.provider, self.model = "fake", None
+
+        async def _call_llm(self, system, user_text, image_b64=None, media_type=None):
+            seen.append(user_text)
+            return '{"items": []}'
+
+    monkeypatch.setattr(calorie_estimator, "CalorieEstimator", FakeEstimator)
+    (tmp_path / "m.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 20)
+    s = systems.build_system("native", prompt="v2", depth_hint=True)
+    with pytest.raises(SkipCase):
+        asyncio.run(s.predict(_case(1, image="m.png"), tmp_path, "image"))
+    c = _case(2, image="m.png").model_copy(update={"meta": {"depth": {
+        "volume_ml": 310, "area_cm2": 150, "height_cm": 3.2}}})
+    asyncio.run(s.predict(c, tmp_path, "image"))
+    assert "about 310 ml" in seen[-1]
+
+
+def test_depth_blend_fit():
+    from evals import depth_blend
+
+    rows = []
+    for i, (w, true_w) in enumerate([(200, 300), (300, 300), (400, 300), (150, 450), (500, 250)] * 4):
+        rows.append({"id": f"c{i}", "status": "ok", "_w": w, "_vol": true_w * 1.2,
+                     "truth": {"calories": true_w * 1.5, "protein_g": 10, "carbs_g": 10, "fat_g": 10},
+                     "prediction": {"calories": w * 1.5, "protein_g": 10, "carbs_g": 10, "fat_g": 10}})
+    k, a = depth_blend.fit(rows)
+    assert abs(k - 1.2) < 0.06 and a > 0.9   # depth is exact here, so trust it fully
+    assert score_rows(depth_blend.apply(rows, k, a))["nutrients"]["calories"]["mae"] < 5
