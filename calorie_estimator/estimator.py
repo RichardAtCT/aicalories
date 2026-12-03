@@ -136,6 +136,7 @@ class CalorieEstimator:
         description: str | None = None,
         media_type: str | None = None,
         barcode_hint: str | None = None,
+        context_images: list[bytes] | None = None,
     ) -> MealEstimate:
         """Run the full estimation pipeline.
 
@@ -148,6 +149,13 @@ class CalorieEstimator:
                 attach a pending Open Food Facts contribution to the result.
                 Callers typically set this after a previous turn returned a
                 MealEstimate with ``needs_label_photo_for_barcode`` populated.
+            context_images: Optional extra photos that describe the meal
+                rather than show it, such as the restaurant menu entry, a
+                recipe card or a nutrition label. They are read like the
+                description (dish name, ingredients, stated portion) and any
+                calories or macros they state are preferred over the model's
+                own figures. Always estimated with the native single call,
+                whatever ``method`` is set to.
 
         Returns:
             MealEstimate with per-item breakdown and totals.
@@ -166,6 +174,14 @@ class CalorieEstimator:
         stage_0_result = await self._stage_0_barcode(image)
         if stage_0_result is not None:
             return stage_0_result
+
+        if context_images:
+            extra = [
+                (base64.standard_b64encode(b).decode("utf-8"), _detect_media_type(b))
+                for b in context_images
+            ]
+            return await self._estimate_native(
+                image_b64, media_type, description, context_images=extra)
 
         if self.method == "native":
             return await self._estimate_native(image_b64, media_type, description)
@@ -258,6 +274,7 @@ class CalorieEstimator:
         image_b64: str | None,
         media_type: str | None,
         description: str | None,
+        context_images: list[tuple[str, str]] | None = None,
     ) -> MealEstimate:
         """Single-call estimate: the model sizes each portion and gives its
         nutrition directly. No USDA lookup, bias multipliers or hidden-calorie
@@ -268,7 +285,11 @@ class CalorieEstimator:
         and once on an empty item list (then returns an empty estimate with a
         warning, like the pipeline does).
         """
-        user_text = build_native_user_message(description, self.scale_hint)
+        user_text = build_native_user_message(
+            description, self.scale_hint, context_images=len(context_images or []))
+        # Only pass extra images when there are some, so callers (and test
+        # doubles) that predate them keep working.
+        extra_kw = {"extra_images": context_images} if context_images else {}
         items_raw: list[dict] = []
         for attempt in range(2):
             text = await self._call_llm(
@@ -277,6 +298,7 @@ class CalorieEstimator:
                     user_text + "\n\nReply with the JSON object only."),
                 image_b64=image_b64,
                 media_type=media_type,
+                **extra_kw,
             )
             try:
                 data = _parse_json(text)
@@ -1014,16 +1036,20 @@ class CalorieEstimator:
         user_text: str,
         image_b64: str | None = None,
         media_type: str | None = None,
+        extra_images: list[tuple[str, str]] | None = None,
     ) -> str:
-        """Call the LLM and return the text response. Image is optional."""
+        """Call the LLM and return the text response. Image is optional.
+
+        ``extra_images`` are further (base64, media_type) images sent after
+        the main one, in order (e.g. a menu photo next to the meal photo).
+        """
+        images = _image_list(image_b64, media_type, extra_images)
         if self.provider == "anthropic":
-            return await self._call_anthropic(system, user_text, image_b64, media_type)
+            return await self._call_anthropic(system, user_text, images)
         elif self.provider == "openai":
-            return await self._call_openai(system, user_text, image_b64, media_type)
+            return await self._call_openai(system, user_text, images)
         elif self.provider == "claude-code":
-            return await self._call_claude_code(
-                system, user_text, image_b64, media_type
-            )
+            return await self._call_claude_code(system, user_text, images)
         else:
             raise ValueError(f"Unsupported provider: {self.provider}")
 
@@ -1031,26 +1057,22 @@ class CalorieEstimator:
         self,
         system: str,
         user_text: str,
-        image_b64: str | None,
-        media_type: str | None,
+        image_b64: str | None | list[tuple[str, str]] = None,
+        media_type: str | None = None,
     ) -> str:
-        """Call Anthropic's Messages API. Image is optional."""
+        """Call Anthropic's Messages API. Images are optional."""
+        images = _as_images(image_b64, media_type)
         import anthropic
 
         client = anthropic.AsyncAnthropic(api_key=self.api_key)
 
-        content: list[dict] = []
-        if image_b64 and media_type:
-            content.append(
-                {
-                    "type": "image",
-                    "source": {
-                        "type": "base64",
-                        "media_type": media_type,
-                        "data": image_b64,
-                    },
-                }
-            )
+        content: list[dict] = [
+            {
+                "type": "image",
+                "source": {"type": "base64", "media_type": mt, "data": b64},
+            }
+            for b64, mt in images
+        ]
         content.append({"type": "text", "text": user_text})
 
         message = await client.messages.create(
@@ -1072,8 +1094,8 @@ class CalorieEstimator:
         self,
         system: str,
         user_text: str,
-        image_b64: str | None,
-        media_type: str | None,
+        image_b64: str | None | list[tuple[str, str]] = None,
+        media_type: str | None = None,
     ) -> str:
         """Call Claude via the Claude Code CLI (OAuth from `claude /login`).
 
@@ -1082,6 +1104,7 @@ class CalorieEstimator:
         consumed — auth runs through the spawned ``claude`` subprocess and
         bills against the user's Claude Code subscription.
         """
+        images = _as_images(image_b64, media_type)
         from claude_agent_sdk import (
             AssistantMessage,
             ClaudeAgentOptions,
@@ -1089,18 +1112,13 @@ class CalorieEstimator:
             query,
         )
 
-        content: list[dict] = []
-        if image_b64 and media_type:
-            content.append(
-                {
-                    "type": "image",
-                    "source": {
-                        "type": "base64",
-                        "media_type": media_type,
-                        "data": image_b64,
-                    },
-                }
-            )
+        content: list[dict] = [
+            {
+                "type": "image",
+                "source": {"type": "base64", "media_type": mt, "data": b64},
+            }
+            for b64, mt in images
+        ]
         content.append({"type": "text", "text": user_text})
 
         async def _prompt_stream():
@@ -1136,10 +1154,11 @@ class CalorieEstimator:
         self,
         system: str,
         user_text: str,
-        image_b64: str | None,
-        media_type: str | None,
+        image_b64: str | None | list[tuple[str, str]] = None,
+        media_type: str | None = None,
     ) -> str:
-        """Call OpenAI's Chat Completions API. Image is optional."""
+        """Call OpenAI's Chat Completions API. Images are optional."""
+        images = _as_images(image_b64, media_type)
         from openai import AsyncOpenAI
 
         client = AsyncOpenAI(
@@ -1147,17 +1166,13 @@ class CalorieEstimator:
             **({"base_url": self.base_url} if self.base_url else {}),
         )
 
-        user_content: list[dict] = []
-        if image_b64 and media_type:
-            user_content.append(
-                {
-                    "type": "image_url",
-                    "image_url": {
-                        "url": f"data:{media_type};base64,{image_b64}",
-                        "detail": "high",
-                    },
-                }
-            )
+        user_content: list[dict] = [
+            {
+                "type": "image_url",
+                "image_url": {"url": f"data:{mt};base64,{b64}", "detail": "high"},
+            }
+            for b64, mt in images
+        ]
         user_content.append({"type": "text", "text": user_text})
 
         response = await client.chat.completions.create(
@@ -1230,6 +1245,23 @@ class CalorieEstimator:
 
 
 # ── Helpers ──────────────────────────────────────────────────
+
+
+def _image_list(
+    image_b64: str | None,
+    media_type: str | None,
+    extra: list[tuple[str, str]] | None = None,
+) -> list[tuple[str, str]]:
+    images = [(image_b64, media_type)] if image_b64 and media_type else []
+    return images + [(b, m) for b, m in (extra or []) if b and m]
+
+
+def _as_images(images_or_b64, media_type: str | None) -> list[tuple[str, str]]:
+    """Provider calls take either a list of (base64, media_type) pairs or the
+    older single (image_b64, media_type) arguments."""
+    if isinstance(images_or_b64, list):
+        return images_or_b64
+    return _image_list(images_or_b64, media_type)
 
 
 def _detect_media_type(image_bytes: bytes) -> str:

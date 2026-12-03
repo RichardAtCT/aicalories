@@ -493,9 +493,33 @@ def scale_references(text: str | None) -> list[str]:
     return found
 
 
-def build_native_user_message(description: str | None, scale_hint: str | None = None) -> str:
+# Added to the native user message when the eater sends extra photos that
+# describe the meal (a menu, recipe card or label) next to the meal photo.
+CONTEXT_IMAGES_NOTE = """\
+The first image is the meal. The other {n} image(s) are not food to count: \
+the eater added them to describe this meal, for example a photo of the menu \
+entry, a recipe card or a nutrition label. Read them like the eater's \
+description. Use the dish name, ingredients and cooking method they give, \
+and count ingredients they list even if you can't see them (dressings, oils, \
+sauces, cheese). If they state a portion size or weight, use it. If they \
+state calories, protein, carbohydrate or fat for this dish, use those \
+figures for the dish instead of your own, scaled only if the meal photo \
+clearly shows a different amount (for example half of it is left or it is \
+shared). Items should then add up to the stated figures; listing the dish \
+as one item is fine. If several dishes are listed, use only the one that \
+matches the meal photo or the eater's words."""
+
+
+def build_native_user_message(
+    description: str | None,
+    scale_hint: str | None = None,
+    context_images: int = 0,
+) -> str:
     text = (f"The eater says: {description}" if description
+            else "No description was given." if context_images
             else "No description was given; use the photo alone.")
+    if context_images:
+        text = CONTEXT_IMAGES_NOTE.format(n=context_images) + "\n\n" + text
     sizes = scale_references(description)
     if scale_hint:
         sizes.insert(0, scale_hint)

@@ -68,6 +68,11 @@ def parse_args() -> argparse.Namespace:
         help="Optional text description: cooking method, portion context, hidden ingredients",
     )
     parser.add_argument(
+        "--context-image", "-c", metavar="PATH", action="append", default=[],
+        help="Extra photo describing the meal, e.g. the menu entry or a nutrition "
+             "label (repeatable). Stated calories/macros on it are preferred.",
+    )
+    parser.add_argument(
         "--json", action="store_true",
         help="Output raw JSON instead of formatted text",
     )
@@ -164,6 +169,7 @@ async def main() -> None:
         result = await estimator.estimate(
             image=image_bytes,
             description=args.description or None,
+            context_images=[Path(p).read_bytes() for p in args.context_image] or None,
         )
     except Exception as e:
         print(f"Error during estimation: {e}", file=sys.stderr)
