@@ -149,12 +149,13 @@ class CalorieEstimator:
                 attach a pending Open Food Facts contribution to the result.
                 Callers typically set this after a previous turn returned a
                 MealEstimate with ``needs_label_photo_for_barcode`` populated.
-            context_images: Optional extra photos that describe the meal
-                rather than show it, such as the restaurant menu entry, a
-                recipe card or a nutrition label. They are read like the
-                description (dish name, ingredients, stated portion) and any
-                calories or macros they state are preferred over the model's
-                own figures. Always estimated with the native single call,
+            context_images: Optional extra photos of the same meal, usually
+                ones that describe it rather than show it (the restaurant menu
+                entry, a recipe card, a nutrition label) or another angle. The
+                model is told they may come in any order and not to double
+                count. A menu or label is read like the description (dish
+                name, ingredients, stated portion) and any calories or macros
+                it states are preferred over the model's own figures. Always estimated with the native single call,
                 whatever ``method`` is set to.
 
         Returns:

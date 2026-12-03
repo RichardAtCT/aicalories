@@ -138,7 +138,7 @@ def test_menu_photo_sent_as_context():
         (call,) = calls
         assert call["image"] and len(call["extra"]) == 1
         assert call["extra"][0][1] == "image/jpeg"
-        assert "first image is the meal" in call["user"] and "1 image(s)" in call["user"]
+        assert "sent 2 photos of one meal" in call["user"]
         assert "dinner" in call["user"]
 
 
