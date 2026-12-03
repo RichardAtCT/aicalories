@@ -136,6 +136,12 @@ your Claude plan.
   nutrition from the weights) weighed slightly better but added weight across
   the board: dev 108 vs 104, test 122 vs 117. Any amount the eater gives
   ("200 g chicken", "half the rice") goes straight at the real error source.
+- Depth (a stand-in for phone LiDAR, `evals.depth` on Nutrition5k's depth
+  images): as a prompt hint the model barely uses it. Used directly instead,
+  pulling the model's portion weight part-way to the depth-measured weight
+  (`evals.depth_blend`, fitted on 300 dishes: 1.3 ml/g, weight 0.45) cut
+  held-out calorie MAE: test 117 -> 91 kcal (within 20%: 28% -> 50%), dev
+  104 -> 91. Shipped as `estimate(..., depth_volume_ml=...)`.
 - Remaining big misses are salads with hidden calories (dressing, avocado,
   meat under leaves). The likely next gains are the eater's text
   (`--mode image+text` on your own meals) or averaging 2-3 samples, not
