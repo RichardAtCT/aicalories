@@ -109,6 +109,9 @@ python run.py --image /path/to/food.jpg
 # With a description for better accuracy
 python run.py --image /path/to/food.jpg --description "fried in olive oil, large portion"
 
+# With a photo of the menu entry (or a nutrition label) as context
+python run.py --image meal.jpg --context-image menu.jpg
+
 # From a URL
 python run.py --url https://example.com/meal.jpg --description "pasta carbonara"
 
@@ -229,6 +232,14 @@ with open("lunch.jpg", "rb") as f:
 print(result.total.calories)        # 685.2
 print(result.total.protein_g)       # 42.1
 print(result.format_summary())      # formatted text for the user
+
+# A meal photo plus a photo of the menu describing it. The menu is read like
+# a caption (dish, ingredients, stated portion); calories or macros it states
+# are used for the dish instead of the model's own figures.
+result = await estimator.estimate(
+    image=meal_bytes,
+    context_images=[menu_bytes],
+)
 
 # result.items gives you per-item breakdown
 for item in result.items:

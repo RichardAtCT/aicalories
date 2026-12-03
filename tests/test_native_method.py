@@ -103,3 +103,71 @@ def test_anthropic_call_skips_thinking_blocks(monkeypatch):
     est = CalorieEstimator(provider="anthropic", api_key="x")
     out = asyncio.run(est._call_anthropic("s", "u", None, None))
     assert out == '{"items": []}' and est.usage["input_tokens"] == 10
+
+
+def _est_multi(responses, method="native"):
+    est = CalorieEstimator(provider="anthropic", api_key="x", method=method)
+    calls = []
+
+    async def fake_call_llm(*, system, user_text, image_b64=None, media_type=None,
+                            extra_images=None):
+        calls.append({"user": user_text, "image": image_b64, "extra": extra_images})
+        return responses[min(len(calls) - 1, len(responses) - 1)]
+
+    async def no_barcode(image):
+        return None
+
+    async def boom(*a, **k):
+        raise AssertionError("context images must use the native call")
+
+    est._call_llm = fake_call_llm
+    est._stage_0_barcode = no_barcode
+    est._stage_1_analyse = boom
+    est._stage_2_lookup = boom
+    return est, calls
+
+
+JPEG = b"\xff\xd8\xff\xe0" + b"1" * 32
+
+
+def test_menu_photo_sent_as_context():
+    for method in ("native", "pipeline"):
+        est, calls = _est_multi([GOOD], method=method)
+        r = asyncio.run(est.estimate(PNG, description="dinner", context_images=[JPEG]))
+        assert r.total.calories == 393
+        (call,) = calls
+        assert call["image"] and len(call["extra"]) == 1
+        assert call["extra"][0][1] == "image/jpeg"
+        assert "sent 2 photos of one meal" in call["user"]
+        assert "dinner" in call["user"]
+
+
+def test_no_context_images_keeps_old_call_and_prompt():
+    est, calls = _est_multi([GOOD])
+    asyncio.run(est.estimate(PNG))
+    assert calls[0]["extra"] is None
+    assert calls[0]["user"].startswith("No description was given; use the photo alone.")
+
+
+def test_anthropic_sends_every_image_in_order(monkeypatch):
+    import sys, types
+
+    sent = {}
+
+    class FakeMessages:
+        async def create(self, **kw):
+            sent.update(kw)
+            return types.SimpleNamespace(
+                content=[types.SimpleNamespace(type="text", text="{}")], usage=None)
+
+    class FakeClient:
+        def __init__(self, **kw):
+            self.messages = FakeMessages()
+
+    monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(AsyncAnthropic=FakeClient))
+    est = CalorieEstimator(provider="anthropic", api_key="x")
+    asyncio.run(est._call_llm(system="s", user_text="u", image_b64="AAA",
+                              media_type="image/png", extra_images=[("BBB", "image/jpeg")]))
+    blocks = sent["messages"][0]["content"]
+    assert [b["type"] for b in blocks] == ["image", "image", "text"]
+    assert [b["source"]["data"] for b in blocks[:2]] == ["AAA", "BBB"]
